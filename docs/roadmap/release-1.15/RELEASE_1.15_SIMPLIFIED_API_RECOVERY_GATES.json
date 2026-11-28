@@ -2959,6 +2959,41 @@
       "rollback_state": "No Azure writes. Existing parallel API configuration and health evidence remain in place.",
       "next_action": "Separately qualify an authenticated interactive session into the exact parallel main container for one fixed-output storage qualification probe. Complete the storage probe before pursuing private file and stdin delivery.",
       "rest": []
+    },
+    {
+      "gate_id": "N4",
+      "attempt": 6,
+      "started_at_utc": "2026-11-28T17:24:29.366388Z",
+      "ended_at_utc": "2026-11-28T17:24:29.367103Z",
+      "status": "BLOCKED",
+      "source_commit": "d1d3856aaed4a94a78a5820f5b3b25f5f46b5042",
+      "environment": "local",
+      "objective": "Verify an available authenticated interactive path into the exact parallel main container before the scratch storage probe.",
+      "commands_or_test_ids": [
+        "Inspect installed Azure CLI core version in its local interpreter",
+        "az webapp exec --help using an isolated local CLI profile with dynamic installation disabled"
+      ],
+      "expected": "A supported authenticated interactive session in the parallel main app container running under UID 1654.",
+      "observed": "No connected authenticated portal terminal is available in this session. Installed Azure CLI core 2.89.1 does not recognize webapp exec. Local help exited 2. The documented minimum remains 2.90.0. No Azure or Kudu request was sent. No probe ran, no scratch directory or file was created, and no private data or key was accessed. Storage compatibility and ingestion remain unverified.",
+      "exit_codes": {
+        "offline_cli_core_version": 0,
+        "offline_cli_exec_help": 2
+      },
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No cloud operation or scratch write occurred.",
+      "next_action": "Use the already signed-in portal terminal for the exact parallel app. Confirm app-container context and UID 1654, then run the fixed bounded probe once and return only its boolean result.",
+      "rest": []
     }
   ]
 }

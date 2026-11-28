@@ -1161,3 +1161,15 @@ The prior WP11 helper targets original staging and couples diagnostic startup to
 The smallest live diagnostic would be one approved use of the existing portal terminal in the exact parallel main container with a short operator deadline and fixed output only. Verify the target and app-container context first. If the shell or UID cannot be verified, stop. If the existing probe rejects storage or reports incomplete cleanup, stop before import. No dataset, key, path inventory, environment dump, settings change, restart or new service is part of that test. Even a passing guard check leaves private file and stdin delivery and the writer handoff to qualify. The ephemeral overlay remains non-durable. [WP58 strict initializer and handoff evidence](prompters/release-1.15-wp58-phase-f-staging-initialization-runbook.md)
 
 PUBLIC_RUNTIME_VERIFIED=False. liveAttemptReady=false.
+
+## N4 attempt 6
+
+BLOCKED on d1d3856aaed4a94a78a5820f5b3b25f5f46b5042 from 2026-11-28T17:24:29.366388Z to 2026-11-28T17:24:29.367103Z.
+
+No connected authenticated portal terminal is available in this session. Installed Azure CLI core 2.89.1 does not recognize webapp exec. Local help exited 2. The documented minimum remains 2.90.0. No Azure or Kudu request was sent. No probe ran, no scratch directory or file was created, and no private data or key was accessed. Storage compatibility and ingestion remain unverified.
+
+Next action. Use the already signed-in portal terminal for the exact parallel app. Confirm app-container context and UID 1654, then run the fixed bounded probe once and return only its boolean result.
+
+Azure mutations. 0.
+
+The operator command is timeout -k 2s 15s dotnet /app/AIQuantTradingResearch.Worker.dll --research-storage-probe, after explicit site and main-container selection, UID 1654 verification and timeout availability. Return only WP11_STORAGE_PROBE and its fixed booleans. If context, UID, the deadline utility or cleanup cannot be verified, stop. [Microsoft App Service container access](https://learn.microsoft.com/en-us/azure/app-service/configure-linux-open-ssh-session)
