@@ -1214,10 +1214,86 @@ This owner-scoped change carries the result of the real startup qualification in
 | --- | --- |
 | No valid API key | 401 UNAUTHORIZED. No storage disclosure. |
 | Expected storage qualification rejection after platform identity and transport validation | 503 STORAGE_UNAVAILABLE. Generic existing bounded error envelope. |
-| Qualified storage with no source or chart data | 503 DATASET_NOT_READY through the existing data readiness path. |
+| Qualified storage with no serving source | 503 DATASET_NOT_READY through the existing data readiness path. |
 | Qualified available snapshot | 200 with the existing v1.0 snapshot DTO. |
 | Anonymous GET /health after listener startup | 200 literal Alive independent of storage. |
 
 Run authentication and existing request validation before any storage response. Derive the rejection only from the bounded startup code path. Keep unexpected startup errors fatal. Keep the startup UID and transport checks and the storage guard. Existing direct endpoint callers without a qualification observation retain their documented missing-source behavior. Extend the fixed 503 allowlist in the [Python client](../../../python/presentation/research_snapshot_client.py) and reuse DatasetUnavailable in the chart. A separately authorized rollout must qualify the updated client before exposing the server code to any strict client. The [D4-A proposal](RELEASE_1.15_WP01_FOUNDATIONAL_CONTRACT_PROPOSALS.md#d4-a-error-envelope-and-conformance) and historical receipts are preserved.
 
-Validate C# and Python shape, bounds, failure precedence, last-good retention and chart behavior. In the pinned local image, run synthetic guards and the existing strict initializer for a ready pair. No import into Azure, provider request, publication or deployment is part of S0?S3.
+Validate C# and Python shape, bounds, failure precedence, last-good retention and chart behavior. In the pinned local image, run synthetic guards and the existing strict initializer for a ready pair. No import into Azure, provider request, publication or deployment is part of S0 through S3.
+
+## S1 attempt 1
+
+PASS on `24d875094d89b746be1729e14486c500601eeb75` from 2026-11-28T21:08:22.745716Z to 2026-11-28T21:12:15Z.
+
+Worker startup captures Qualified or Rejected from OpenValidatedServingStore. The existing expected-failure platform HTTP fallback still revalidates service UID. Only Rejected can emit the bounded v1.0 STORAGE_UNAVAILABLE response, after authentication and request validation. Qualified without a serving source remains DATASET_NOT_READY. Direct Create callers have NotObserved and retain their previous missing-source response. Valid zero-row snapshot DTOs retain their existing behavior. The strict client accepts the new HTTP 503/code pair only with matching correlation and maps it to the existing DatasetUnavailable chart state. Qualify the matching client before exposing the code to legacy strict clients. Chart, guards, bootstrap, auth and transport are unchanged.
+
+Azure operations and mutations. 0. Registry publications. 0.
+
+## S2 attempt 1
+
+FAIL by 2026-11-28T21:12:12Z.
+
+System Python lacked pandas and Streamlit. The run discovered 56 tests and reported 26 missing-dependency errors across 22 test methods, including subtests. The script stopped before the receipt command. The rerun used the existing project virtual environment without installing dependencies.
+
+Azure operations and mutations. 0. Registry publications. 0.
+
+## S2 attempt 2
+
+PASS on `24d875094d89b746be1729e14486c500601eeb75` in the 2026-11-28T21:08:22.745716Z to 2026-11-28T21:16:02.158863Z evaluation window.
+
+126 .NET, 35 Python client, 56 Python chart and 8 receipt tests passed with zero skips. Existing .NET analyzer and Streamlit bare-mode warnings were nonfatal. The strict client tests included request correlation, wrong status, generic error shape and retention of disconnected last-good data. All six real Linux cases passed. No broader qualification, browser run or live acceptance.
+
+| Suite | Passed | Failed | Skipped | Exit |
+| --- | ---: | ---: | ---: | ---: |
+| .NET snapshot endpoint, storage boundary and initializer | 126 | 0 | 0 | 0 |
+| Python strict snapshot client | 35 | 0 | 0 | 0 |
+| Python chart with existing virtual environment | 56 | 0 | 0 | 0 |
+| Python receipt schema | 8 | 0 | 0 | 0 |
+
+```powershell
+dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchStateInitializationTests' --verbosity quiet
+python -B -m unittest discover -s python/presentation -p 'test_research_snapshot_client.py' -q
+& $projectVenvPython -B -m unittest discover -s python/presentation -p 'test_research_chart.py' -q
+python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q
+```
+
+Azure operations and mutations. 0. Registry publications. 0.
+
+## S3 attempt 1
+
+PASS on `24d875094d89b746be1729e14486c500601eeb75` from 2026-11-28T21:12:33Z to 2026-11-28T21:16:02.158863Z.
+
+| Linux/amd64 case | Anonymous health | Authenticated BTC/USD and ETH/USD | Missing or invalid key |
+| --- | --- | --- | --- |
+| Qualified storage, no SQLite database | `200 Alive` | `503 DATASET_NOT_READY` | `401 UNAUTHORIZED` |
+| Storage guard rejects read-only root | `200 Alive` | `503 STORAGE_UNAVAILABLE` | `401 UNAUTHORIZED` |
+| Qualified via existing strict initializer | `200 Alive` | `200` full v1.0 DTO | `401 UNAUTHORIZED` |
+
+Both instruments returned 503 DATASET_NOT_READY with qualified storage and no SQLite database, 503 STORAGE_UNAVAILABLE after the real guard rejected a read-only root, and 200 full after existing strict operator-chart-stdin synthetic initialization. Every serving case returned anonymous 200 Alive and 401 UNAUTHORIZED for missing or wrong keys, with no correlation or storage disclosure. The two 503s retained instrument and epoch and used the bounded generic v1.0 error envelope. With rejected storage, unauthenticated malformed input remained 401, and authenticated malformed JSON, unsupported instrument and oversized input remained 400, 422 and 413. The strict Python DTO validator checked the actual response bytes. The ready fixture returned 1,000 candles per instrument, null volume, 19 null SMA(20) warmup rows and 981 populated SMA(20) values. Wrong UID, missing platform hostname and malformed key exited 1 at STORAGE, TRANSPORT and LISTENER respectively. Fixed startup markers matched. All owned containers, overlays, build context and OCI archive were removed. Exact candidate and sanitized evidence retained. Simulated platform settings are local fixtures.
+
+| Artifact | Immutable identity |
+| --- | --- |
+| Source commit | `24d875094d89b746be1729e14486c500601eeb75` |
+| Source tree | `fdc29cef26dc053158b4b8d1206ed70826905149` |
+| Sorted path-to-file SHA-256 context manifest | `sha256:61ec2962642b686121693357be1fb5795495e5433d6b16c9a351f8c97f486068` |
+| Local image ID and OCI index | `sha256:d0b383e2d5e77b2d0f0f97fee0a0e415ff71fd0357a0468569c54c0d43b98be7` |
+| Linux/amd64 child manifest | `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c` |
+| Linux/amd64 config | `sha256:880c3b29ffbcd20a5d6e48176d58a0d3d6e05b0c756f166bf460c2aed350ad71` |
+
+Build used the cached `mcr.microsoft.com/dotnet/aspnet:10.0` pin `sha256:e4b445f93a5deeb6bd7de300febceb8dd7e481ac65ccf1b474eddc3642a3010f`, tracked Dockerfile/bootstrap and framework-dependent no-restore Worker output. The archive verified the local image/index, Linux child and config byte digests, source label, UID/GID 1654:1654 and port 52731. This records one build and its immutable local bytes. Independent rebuild equivalence and registry identity were outside scope.
+
+```powershell
+dotnet publish src/AIQuantTradingResearch.Worker/AIQuantTradingResearch.Worker.csproj -c Release --no-restore --self-contained false -o "$context/research" --verbosity quiet
+docker build --platform linux/amd64 --pull=false --network=none --label 'org.opencontainers.image.revision=24d875094d89b746be1729e14486c500601eeb75' --tag 'aiq-r115-storage:api-24d875094d89' --file container/release_1_15/research-api.Dockerfile "$context"
+python -B qualify_storage_distinction.py 24d875094d89b746be1729e14486c500601eeb75 aiq-r115-storage:api-24d875094d89
+docker image save -o "$ownedArchive" aiq-r115-storage:api-24d875094d89
+```
+
+The temporary driver used `docker create --pull never --network none`, dropped capabilities and enabled no new privileges. The probe joined only each owned network namespace and issued bounded requests over loopback. The ready fixture used synthetic one-minute OHLC-only data and the existing strict bootstrap with owner-only file permissions and bounded fake stdin configuration. The driver was retained locally. Its SHA-256 is `922d07109e0f3bb66734e32fa9475b238afc4e8927c99f2334be7733bce52a6d`.
+
+Azure operations and mutations. 0. Registry publications. 0.
+
+`PARALLEL_API_HEALTH_ACCEPTED=true` remains historical. Current Azure storage and authenticated dataset readiness remain unknown. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+Review PR #480. Obtain separate authorization for exact-image publication and a bounded parallel-lab-only deployment with rollback to a freshly verified baseline.
