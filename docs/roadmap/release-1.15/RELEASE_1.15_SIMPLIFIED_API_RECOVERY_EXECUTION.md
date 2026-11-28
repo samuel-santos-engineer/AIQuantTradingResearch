@@ -1425,3 +1425,13 @@ Microsoft documents file selection by filename and filtering by worker instance.
 Rollback reference PASS. Startup attribution BLOCKED. No deployment, restart, public serving request, settings or key read, or startup log-file body retrieval. Azure reads. 5, counting two ARM and three SCM requests. Azure mutations. 0. Registry reads. 1. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
 
 Next action. Identify an existing log record that explicitly binds the app's main container to the prior deployment window, for example via the portal main-container filter if that container is visible. Keep the candidate deployment gated until that evidence is available.
+
+## Exact deployment window startup attribution
+
+BLOCKED. One read-only `LinuxLogViewer` request on the exact parallel lab returned HTTP 200 from 2026-11-28T22:31:16.552296Z to 2026-11-28T22:31:21.057812Z. The inspected deployment window was 2026-11-28T21:43:57.669868Z through 2026-11-28T21:45:01.085250Z. The returned detector identity matched the app. The response had one table row with a recognized message field and no verified timestamp, container role or attempt identity. Zero records could be tied to the window or to a main-container startup attempt. This is an attribution gap. The response establishes neither that the app container failed to start nor that the platform recorded no other logs.
+
+The bounded projection passed six synthetic cases, including a uniquely identified main attempt, sidecar rejection, missing attempt ID, out-of-window record, wrong container name and competing attempts. Live output retained only status, fixed field names and aggregate counts. No raw message, ID, path, body or settings were recorded.
+
+Azure operations. 1 read, 0 mutations. No health request, restart, settings access, publishing or deployment. The verified rollback reference from the previous preflight remains historical. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+Next action. If the existing Azure Portal shows the exact app container for this interval, use one sanitized record with its timestamp and explicit main-container attempt association. If only Kudu or unbound app-wide messages are available, keep deployment gated and evaluate an attributable diagnostic channel separately.
