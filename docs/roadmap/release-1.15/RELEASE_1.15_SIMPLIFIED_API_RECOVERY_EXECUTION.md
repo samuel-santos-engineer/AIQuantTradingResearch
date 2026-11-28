@@ -1435,3 +1435,32 @@ The bounded projection passed six synthetic cases, including a uniquely identifi
 Azure operations. 1 read, 0 mutations. No health request, restart, settings access, publishing or deployment. The verified rollback reference from the previous preflight remains historical. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
 
 Next action. If the existing Azure Portal shows the exact app container for this interval, use one sanitized record with its timestamp and explicit main-container attempt association. If only Kudu or unbound app-wide messages are available, keep deployment gated and evaluate an attributable diagnostic channel separately.
+
+## D0 attempt 1
+
+BLOCKED. The nonsecret Azure and GHCR checks passed. The dedicated private key availability check remains unverified.
+
+| D0 check | Exact result |
+| --- | --- |
+| Target | `aiqr115-parallel-lab-wus2-7f5eabb5`, group `rg-aiq-r115-parallel-lab-wus2-7f5eabb5`, expected subscription and its existing West US 2 Linux F1 plan |
+| Quota | 0/15 stop requests, 0/3,600,000 daily CPU ms, 0/180,000 short CPU ms |
+| Site and config | Running and enabled, Normal usage and availability, HTTPS-only, empty startup override, expected rollback child configured |
+| Logging | Existing Information filesystem logging verified |
+| Candidate index and Linux/amd64 child | `sha256:abc8ad849403249aeb69f18e9878a9147312afaaf4a04fbe206422a1fb603f40`, `sha256:22a1527f100a9806e29ae4f0f7f28808887b3f506410d9a970ee01823a93594b` |
+| Candidate config and source | `sha256:a113f0d9319d4f974000ff5a3a4fccd89b618b0895acafc51cdd43552d4cea66`, `afa7a55433284e7367a3466a4e0caceda226da91` |
+| Rollback child | `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c` |
+| Dedicated key | Automatic approval review rejected the App Settings list and in-memory key check before execution. The key was not read and its availability is unknown. |
+
+Three immutable GHCR reads verified candidate index and child bytes, the candidate config descriptor, and the rollback child bytes and config descriptor. Five allowed ARM GETs all returned 200 from 2026-11-28T23:18:29.043963Z to 2026-11-28T23:18:38.845594Z. No App Settings list, key read, restart, provider access, startup log lookup or serving request occurred. Azure mutations. 0. Registry publications. 0.
+
+Seven synthetic temporary-experiment checks and ten existing synthetic controller checks passed. The first plan-only invocation exited 1 because its unused preflight module was absent. The dependency was removed and the default and tests then passed. A recovered readback never repeats the apply PATCH, and rollback in the plan runs after successful and failed observations. Synthetic tests do not establish Azure acceptance.
+
+### Prospective D1-D3 procedure awaiting explicit approval
+
+Historical startup attribution remains BLOCKED and is no longer a prerequisite. Reverify the exact lab image and baseline immediately before the one image-only PATCH. Stop on unexpected drift. Use a provider-supported conditional write if available. The fallback is GET/compare immediately before each write with readback and no overwrite of unexpected image drift. This fallback leaves a possible concurrent-write interval. The API configuration contract does not establish conditional-write support. [App Service configuration update](https://learn.microsoft.com/en-us/rest/api/appservice/web-apps/update-configuration)
+
+After verifying the configured candidate, allow up to three bounded anonymous `/health` requests in 180 seconds, stopping on literal `200 Alive`. Send one authenticated BTC/USD snapshot, then one ETH/USD snapshot only after a recognized, correlated BTC/USD response. Use the existing strict client DTO checks and retain only fixed codes and aggregates. One optional sanitized startup-log observation may inspect the new apply window. If unbound or unavailable, proceed with the REST evidence and keep the exact reason unknown.
+
+Restore the verified rollback child after observation even if diagnostic acceptance passes, unless the owner explicitly authorizes retention. Reconcile ambiguous writes by readback and never resend. Stop without a rollback PATCH on unexpected image drift. Verify rollback configuration and, if feasible, make one anonymous health observation. Keep diagnostic result, rollback configuration and rollback serving status separate.
+
+D1, D2 and D3 were not run. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`. The next action is direct owner authorization for the dedicated key availability check and the exact temporary image-only experiment.

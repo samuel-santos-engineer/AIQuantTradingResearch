@@ -3307,6 +3307,50 @@
           "data_class": "fixture"
         }
       ]
+    },
+    {
+      "gate_id": "D0",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:16:25.222685Z",
+      "ended_at_utc": "2026-11-28T23:18:38.845594Z",
+      "status": "BLOCKED",
+      "source_commit": "086b28b437ccacdcd7ee0a5963c8619a03ec202f",
+      "environment": "staging",
+      "objective": "Verify the exact parallel-lab temporary diagnostic experiment baseline and private key availability without changes.",
+      "commands_or_test_ids": [
+        "GHCR read-by-digest manifest project: candidate index, Linux/amd64 child and exact rollback child",
+        "Five allowlisted parallel ARM GETs: plan usages, plan, site, config/web, config/logs",
+        "D1-D3 plan-only synthetic tests and existing image-only controller self-test"
+      ],
+      "expected": "Exact existing Linux F1 identity, quota headroom, HTTPS-only, empty startup, unchanged rollback image, qualifying registry digests and existing dedicated key available in memory.",
+      "observed": "All five nonsecret ARM GETs returned 200. Exact West US 2 Linux F1, Running, normal usage and availability, HTTPS-only, blank startup, expected rollback and Information filesystem logging verified. Stop requests 0/15, daily CPU 0/3600000 ms and short CPU 0/180000 ms. Three registry reads passed. Candidate index sha256:abc8ad849403249aeb69f18e9878a9147312afaaf4a04fbe206422a1fb603f40, Linux child sha256:22a1527f100a9806e29ae4f0f7f28808887b3f506410d9a970ee01823a93594b, config descriptor sha256:a113f0d9319d4f974000ff5a3a4fccd89b618b0895acafc51cdd43552d4cea66, source afa7a55433284e7367a3466a4e0caceda226da91; rollback Linux child sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c. Automatic approval review rejected the App Settings list and in-memory key check before either ran. Key availability remains unknown. Startup attribution history was not re-queried. Seven new fake orchestration cases and ten existing controller cases passed after correcting a temporary import dependency. D1-D3 were not run.",
+      "exit_codes": {
+        "manifest_readback": 0,
+        "nonsecret_arm": 0,
+        "initial_plan_module": 1,
+        "plan_only": 0,
+        "plan_selftest": 0,
+        "existing_controller_selftest": 0
+      },
+      "test_counts": {
+        "passed": 17,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_GATES.json",
+        "tests/runtime/release_1_15/test_recovery_gate_receipts.py"
+      ],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Original image verified configured. No apply or rollback write occurred.",
+      "next_action": "Obtain direct owner authorization to check the existing dedicated key in memory and to perform the exact image-only temporary deployment and conditional rollback. Reverify the baseline before applying.",
+      "rest": []
     }
   ]
 }
