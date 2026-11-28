@@ -1173,3 +1173,15 @@ Next action. Use the already signed-in portal terminal for the exact parallel ap
 Azure mutations. 0.
 
 The operator command is timeout -k 2s 15s dotnet /app/AIQuantTradingResearch.Worker.dll --research-storage-probe, after explicit site and main-container selection, UID 1654 verification and timeout availability. Return only WP11_STORAGE_PROBE and its fixed booleans. If context, UID, the deadline utility or cleanup cannot be verified, stop. [Microsoft App Service container access](https://learn.microsoft.com/en-us/azure/app-service/configure-linux-open-ssh-session)
+
+## N4 attempt 7
+
+BLOCKED on 01e5759add0c4b4d9dd6537914664a52c45d681d from 2026-11-28T19:15:12.297355Z to 2026-11-28T19:15:12.298851Z.
+
+The owner-provided screenshot shows SSH CONN CLOSE on the parallel app's SCM WebSSH page with no usable shell prompt. No probe result or authenticated main-container context was shown. This evidence does not establish the cause of the terminal closure. The accepted API Dockerfile uses a shell bootstrap and declares only the HTTP service port. No Azure or SCM command was issued by Codex and no scratch operation or import was initiated.
+
+Next action. Use an existing authenticated Cloud Shell with Azure CLI 2.90.0 or newer. Open one interactive az webapp exec session on the exact parallel app using /bin/sh. Verify the site, app-container context and UID 1654 before the bounded probe.
+
+Azure mutations. 0.
+
+For the owner-operated alternative, check az version in the existing Cloud Shell. If it meets the minimum, use az webapp exec --subscription 7f5eabb5-80f5-4369-88be-b14a6de763f1 --resource-group rg-aiq-r115-parallel-lab-wus2-7f5eabb5 --name aiqr115-parallel-lab-wus2-7f5eabb5 --shell /bin/sh. Use the interactive session to receive the probe result. If the connection closes or the UID differs, stop and report the fixed status only. [Microsoft App Service interactive container access](https://learn.microsoft.com/en-us/azure/app-service/configure-linux-open-ssh-session)

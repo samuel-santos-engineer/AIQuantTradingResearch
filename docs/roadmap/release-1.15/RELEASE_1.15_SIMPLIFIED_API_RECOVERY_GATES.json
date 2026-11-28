@@ -2994,6 +2994,38 @@
       "rollback_state": "No cloud operation or scratch write occurred.",
       "next_action": "Use the already signed-in portal terminal for the exact parallel app. Confirm app-container context and UID 1654, then run the fixed bounded probe once and return only its boolean result.",
       "rest": []
+    },
+    {
+      "gate_id": "N4",
+      "attempt": 7,
+      "started_at_utc": "2026-11-28T19:15:12.297355Z",
+      "ended_at_utc": "2026-11-28T19:15:12.298851Z",
+      "status": "BLOCKED",
+      "source_commit": "01e5759add0c4b4d9dd6537914664a52c45d681d",
+      "environment": "staging",
+      "objective": "Determine whether the owner-operated Azure portal terminal reached the parallel main container.",
+      "commands_or_test_ids": [
+        "Review the owner-provided portal screenshot",
+        "Check Microsoft App Service interactive container access guidance and the committed Research API Dockerfile"
+      ],
+      "expected": "An authenticated shell prompt in the exact parallel main container before running the storage probe.",
+      "observed": "The owner-provided screenshot shows SSH CONN CLOSE on the parallel app's SCM WebSSH page with no usable shell prompt. No probe result or authenticated main-container context was shown. This evidence does not establish the cause of the terminal closure. The accepted API Dockerfile uses a shell bootstrap and declares only the HTTP service port. No Azure or SCM command was issued by Codex and no scratch operation or import was initiated.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No Azure mutation or scratch write occurred by Codex.",
+      "next_action": "Use an existing authenticated Cloud Shell with Azure CLI 2.90.0 or newer. Open one interactive az webapp exec session on the exact parallel app using /bin/sh. Verify the site, app-container context and UID 1654 before the bounded probe.",
+      "rest": []
     }
   ]
 }
