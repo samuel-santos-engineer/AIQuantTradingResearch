@@ -1334,3 +1334,23 @@ The bounded diagnostic acceptance passed. The candidate remains configured and c
 Azure mutations. 1 image-only PATCH. Registry publications. 0. `PARALLEL_API_HEALTH_ACCEPTED=true` for this bounded observation. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
 
 Next action. Review the existing storage guard and its fixed diagnostic fields to narrow the rejecting condition before any storage change or import.
+
+## Authenticated storage rejection source review
+
+On 2026-11-28, reviewed the running candidate's source and the bounded parallel-lab deployment evidence. The correlated `STORAGE_UNAVAILABLE` replies prove the Worker reached the platform HTTP storage fallback. They identify the startup storage branch, which includes directory qualification, an existing SQLite store open, and transform validation. A genuinely absent database after successful qualification takes the distinct `DATASET_NOT_READY` path.
+
+| Check | What the evidence establishes |
+| --- | --- |
+| Platform transport identity and service UID | `FromSettings` requires the platform identity and transport opt-ins. The fallback revalidates Linux and all four UID fields as 1654 before the listener can serve. Those gates passed for the responding Worker. |
+| Storage host options | The configured storage-disable flag, expected root mount and private directory matched the deployment preflight. The actual values seen by the storage guard were outside observed evidence. |
+| Kernel mount policy | Mount-table syntax and bounds, propagation flags anywhere in the table, nested private mounts, and the selected writable root overlay can each cause rejection. In particular, the parser rejects a shared or master marker even on an unrelated mount. This is a source-backed candidate with no live mount evidence yet. |
+| Private directory | Symlink, mode, enumeration and writable-probe checks can reject even if the root mount passed. None was observed separately. |
+| Existing state | Opening a present SQLite store or validating its transform snapshot can fail after directory qualification. Existing state and its contents were outside the deployment probe. |
+
+The existing startup log records one fixed storage marker for the whole fallback. The existing `--research-storage-probe` separates host opt-in, kernel and private directory using booleans. It can create the private directory or write and remove a scratch file, and it never opens SQLite. The earlier shell did not establish exact app context and UID, so that probe remains unrun in the qualified lab context. The current HTTPS contract and historical log evidence cannot identify a particular mount, mode, probe failure or store failure.
+
+Focused cached `ResearchStorageBoundaryTests` and `ResearchSnapshotEndpointTests` passed 101/101 with zero runner skips using `dotnet test` in Release with `--no-build --no-restore`. The Linux-only directory test body is OS-gated on this Windows run. S3 remains the evidence for the actual local Linux runtime. No guard, Azure configuration, runtime image, response contract or private state changed during this review.
+
+Recommended next diagnostic. Add one fixed, allowlisted reason to the existing private startup marker at each relevant failure boundary. Separate host options, kernel evidence or mount topology, private directory checks, and existing state open or transform validation. If the mount rule rejects, distinguish propagation, nested mounts, root identity and writability using fixed reason categories. Preserve the existing guard decisions, fatal UID check and public/authenticated responses. Qualify with synthetic cases first and separately approve any instrumented candidate or attributable live diagnostic read.
+
+Azure operations and mutations. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
