@@ -994,6 +994,23 @@ class StartupShowTests(unittest.TestCase):
                                  [(record["classification"], record["detail"]) for record in result["records"]])
                 self.assertNotIn("private-text", json.dumps(result))
 
+    def test_storage_rejection_projects_only_exact_allowlisted_reasons(self):
+        reasons = ("HostOptions", "PrivatePath", "KernelEvidence", "MountPropagation", "NestedPrivateMount",
+                   "RootMountIdentity", "RootMountReadOnly", "PrivateDirectory", "StateOpen",
+                   "StateValidation", "Unclassified")
+        marker = self.prefix + b"Research snapshot storage rejection. stage=STORAGE reason="
+        log = b"".join(marker + reason.encode() + b"\n" for reason in reasons)
+        log += marker + b"fake-private-path\n" + marker + b"RootMountReadOnly fake-private-suffix\n"
+        for content_type, payload in (("text/plain", log), ("application/json", self.envelope(log))):
+            with self.subTest(content_type=content_type):
+                result = self.collect([payload], contentType=content_type)
+                records = {(record["classification"], record["detail"]) for record in result["records"]}
+                self.assertEqual({("STORAGE_REJECTION", reason) for reason in reasons}, records)
+                self.assertFalse(result["mainContainerBound"])
+                self.assertFalse(result["startupAttemptBound"])
+                self.assertFalse(result["runtimeImageVerified"])
+                self.assertNotIn("fake-private", json.dumps(result))
+
     def test_control_markers_are_distinct_from_research_worker_evidence(self):
         lines = self.prefix + b"Parallel API control. stage=BOOTSTRAP_ENTRY\n"
         lines += self.prefix + b"Parallel API control. stage=LISTENER_READY\n"

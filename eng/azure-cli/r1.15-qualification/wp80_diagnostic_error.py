@@ -715,6 +715,10 @@ _STARTUP_MARKERS = {
     "Research bootstrap startup. stage=BOOTSTRAP_ENTRY": ("BOOTSTRAP_ENTRY", "UNKNOWN"),
     "Research snapshot listener started.": ("LISTENER_STARTED", "LISTENER"),
     "Research snapshot storage unavailable. stage=STORAGE": ("STORAGE_UNAVAILABLE", "STORAGE"),
+    **{"Research snapshot storage rejection. stage=STORAGE reason=" + reason: ("STORAGE_REJECTION", reason)
+       for reason in ("HostOptions", "PrivatePath", "KernelEvidence", "MountPropagation", "NestedPrivateMount",
+                      "RootMountIdentity", "RootMountReadOnly", "PrivateDirectory", "StateOpen",
+                      "StateValidation", "Unclassified")},
     **{"Research snapshot startup. stage=" + stage: ("WORKER_STAGE", stage)
        for stage in _STARTUP_STAGES},
     **{message.decode("ascii"): ("WORKER_FAILURE", stage) for message, stage in _STAGE_MESSAGES.items()},

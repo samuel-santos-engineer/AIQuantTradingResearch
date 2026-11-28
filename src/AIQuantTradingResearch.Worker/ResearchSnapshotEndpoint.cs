@@ -124,18 +124,23 @@ public static class ResearchSnapshotEndpoint
         await context.Response.Body.WriteAsync(bytes, token);
     }
     /// <summary>Missing state stays missing; operator initialization/restart is separate.</summary>
-    public static SqliteResearchStateStore? OpenExistingStore(string directory)
+    public static SqliteResearchStateStore? OpenExistingStore(string directory) => OpenExistingStore(directory, null);
+
+    private static SqliteResearchStateStore? OpenExistingStore(string directory, Action<string>? report)
     {
         if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory)) throw new ArgumentException("Research configuration unavailable.");
-        ResearchStorageBoundary.ValidateServiceDirectory(directory);
+        if (report is null) ResearchStorageBoundary.ValidateServiceDirectory(directory);
+        else ResearchStorageBoundary.ValidateServiceDirectory(directory, reason => report(reason.ToString()));
+        report?.Invoke("StateOpen");
         try { _ = File.GetAttributes(Path.Combine(directory, "research.sqlite")); }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         return new SqliteResearchStateStore(directory, true);
     }
-    private static SqliteResearchStateStore? OpenValidatedServingStore(string directory)
+    private static SqliteResearchStateStore? OpenValidatedServingStore(string directory, Action<string> report)
     {
-        var store = OpenExistingStore(directory);
+        var store = OpenExistingStore(directory, report);
+        report("StateValidation");
         try
         {
             store?.UseTransformSnapshot(ResearchInstrument.BtcUsd, (_, _) => true);
@@ -176,9 +181,10 @@ public static class ResearchSnapshotEndpoint
             await BeginStage("STORAGE");
             SqliteResearchStateStore? servingStore;
             StorageQualification storageQualification;
+            var rejectionReason = "Unclassified";
             try
             {
-                servingStore = OpenValidatedServingStore(directory);
+                servingStore = OpenValidatedServingStore(directory, reason => rejectionReason = reason);
                 storageQualification = StorageQualification.Qualified;
             }
             catch (Exception error) when (transport.PlatformHttp &&
@@ -186,6 +192,7 @@ public static class ResearchSnapshotEndpoint
             {
                 ResearchStorageBoundary.ValidateServiceProcessIdentity();
                 await diagnostics.WriteLineAsync("Research snapshot storage unavailable. stage=STORAGE");
+                await diagnostics.WriteLineAsync("Research snapshot storage rejection. stage=STORAGE reason=" + rejectionReason);
                 await diagnostics.FlushAsync();
                 servingStore = null;
                 storageQualification = StorageQualification.Rejected;

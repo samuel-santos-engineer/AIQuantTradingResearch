@@ -136,6 +136,31 @@ public sealed class ResearchStorageBoundaryTests
     [InlineData("bad")]
     public void StagingRejectsUnverifiableRootEvidence(string line) => Assert.Throws<ResearchUnavailableException>(() =>
         ResearchStorageBoundary.ValidateLinux(ResearchStorageBoundary.StagingDirectory, [line], Uid, "/", true));
+    [Theory]
+    [InlineData("2 1 0:2 / /unrelated rw shared:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
+    [InlineData("2 1 0:2 / /unrelated rw master:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
+    [InlineData("2 1 0:2 / /tmp/aiq-research/research.sqlite rw - tmpfs none rw", ResearchStorageBoundary.Rejection.NestedPrivateMount)]
+    [InlineData("2 1 0:2 / /tmp rw - tmpfs none rw", ResearchStorageBoundary.Rejection.RootMountIdentity)]
+    [InlineData("1 0 0:1 / / rw - overlay overlay rw", ResearchStorageBoundary.Rejection.RootMountIdentity)]
+    [InlineData("fake-private-mount-row", ResearchStorageBoundary.Rejection.KernelEvidence)]
+    public void MountRejectionReportsOnlyTheFirstFixedCategory(string line, ResearchStorageBoundary.Rejection reason)
+    {
+        var reasons = new List<ResearchStorageBoundary.Rejection>();
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateLinux(
+            ResearchStorageBoundary.StagingDirectory, ["1 0 0:1 / / rw - overlay overlay rw", line], Uid, "/", true, reasons.Add));
+        Assert.Equal(reason, Assert.Single(reasons));
+
+        reasons.Clear();
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateLinux(
+            ResearchStorageBoundary.StagingDirectory, ["1 0 0:1 / / ro - overlay overlay rw"], Uid, "/", true, reasons.Add));
+        Assert.Equal(ResearchStorageBoundary.Rejection.RootMountReadOnly, Assert.Single(reasons));
+
+        reasons.Clear();
+        _ = ResearchStorageBoundary.ValidateLinux(ResearchStorageBoundary.StagingDirectory,
+            ["1 0 0:1 / / rw - overlay overlay rw"], Uid, "/", true, reasons.Add);
+        Assert.Empty(reasons);
+    }
+
     [Fact] public void StagingRejectsMissingEvidenceWrongUidAndMountedDatabaseFile()
     {
         var root = new[] { "1 0 0:1 / / rw - overlay overlay rw" };
