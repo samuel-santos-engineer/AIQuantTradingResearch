@@ -1354,3 +1354,40 @@ Focused cached `ResearchStorageBoundaryTests` and `ResearchSnapshotEndpointTests
 Recommended next diagnostic. Add one fixed, allowlisted reason to the existing private startup marker at each relevant failure boundary. Separate host options, kernel evidence or mount topology, private directory checks, and existing state open or transform validation. If the mount rule rejects, distinguish propagation, nested mounts, root identity and writability using fixed reason categories. Preserve the existing guard decisions, fatal UID check and public/authenticated responses. Qualify with synthetic cases first and separately approve any instrumented candidate or attributable live diagnostic read.
 
 Azure operations and mutations. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Fixed storage startup reason qualification
+
+On 2026-11-28, the local diagnostic candidate added a fixed reason to the existing startup log when the platform HTTP Worker takes the storage fallback. The legacy marker, guard decisions, fatal UID check, liveness, authentication and HTTP response schema are preserved. The collector projects exact allowlisted values and rejects unknown labels or suffixes. Projected records cannot establish an exact startup attempt, container role or running image digest.
+
+| Boundary | Fixed reasons |
+| --- | --- |
+| Configuration and path | `HostOptions`, `PrivatePath` |
+| Kernel and mount evidence | `KernelEvidence`, `MountPropagation`, `NestedPrivateMount`, `RootMountIdentity`, `RootMountReadOnly` |
+| Directory and state | `PrivateDirectory`, `StateOpen`, `StateValidation` |
+| Expected fallback without a recorded category | `Unclassified` |
+
+Focused verification passed with exits 0. The .NET storage, endpoint and initializer suites passed 132 tests, the Python WP80 collector suite passed 127, and the receipt schema passed 8. Existing .NET analyzer warnings were nonfatal. The Windows run reported zero runner skips, with Linux-only test code qualified separately. Synthetic mount rows covered shared and master propagation on unrelated mounts, nested mounts, duplicate root identity, malformed evidence and read-only root. Collector tests covered all labels in text and JSON fixtures and rejected unknown or suffixed text.
+
+```powershell
+dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStateInitializationTests' --verbosity quiet
+python -B -m unittest discover -s eng/azure-cli/r1.15-qualification -p 'test_wp80_diagnostic_error.py' -q
+python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q
+python -B qualify_storage_startup_reasons.py afa7a55433284e7367a3466a4e0caceda226da91 aiq-r115-storage-reasons:api-afa7a5543328
+```
+
+All 11 Linux/amd64 cases passed. Six real fallback fixtures emitted the legacy marker plus the expected reason: `RootMountReadOnly`, `HostOptions`, `PrivatePath`, `RootMountIdentity`, `PrivateDirectory` and `StateOpen`. Both instruments returned the existing authenticated `503 STORAGE_UNAVAILABLE` envelope without the reason. Anonymous health returned `200 Alive`, missing or invalid keys returned 401, and malformed authenticated requests retained 400, 422 and 413. The qualified empty and ready fixtures emitted no rejection marker and retained `503 DATASET_NOT_READY` and full 200 DTOs. Incorrect UID, missing hostname and malformed listener key still exited 1. The Linux runtime matrix did not induce `StateValidation` or reproduce the Azure mount namespace. The exact live rejection remains unknown.
+
+| Artifact | Immutable identity |
+| --- | --- |
+| Source commit | `afa7a55433284e7367a3466a4e0caceda226da91` |
+| Source tree | `b03c6c7c667970a2f4c1610d1408d1a75547f3bf` |
+| Context manifest | `sha256:e9cabf420d907170e5f35771fabe2b7658d675998194112b023ce0736fd30c3c` |
+| Local OCI index | `sha256:abc8ad849403249aeb69f18e9878a9147312afaaf4a04fbe206422a1fb603f40` |
+| Linux/amd64 child | `sha256:22a1527f100a9806e29ae4f0f7f28808887b3f506410d9a970ee01823a93594b` |
+| Config | `sha256:a113f0d9319d4f974000ff5a3a4fccd89b618b0895acafc51cdd43552d4cea66` |
+
+The build used the tracked Dockerfile and bootstrap, cached pinned base, framework-dependent no-restore Worker output, no pull and network-disabled build instructions. The saved OCI archive verified exact digest bytes, source revision, UID/GID and port. The owned test containers, archive and build context were removed. The local image and synthetic driver were retained. Driver SHA-256 is `69c5c3cc3c0abb3c8df7759e36a8d7df8b42d969c9a0394da09f0e195aae2140`.
+
+Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+Next action. Separately approve exact-image publication. Before a diagnostic deployment, qualify attributable startup-log collection and verify the parallel-lab rollback reference.
