@@ -1391,3 +1391,19 @@ The build used the tracked Dockerfile and bootstrap, cached pinned base, framewo
 Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
 
 Next action. Separately approve exact-image publication. Before a diagnostic deployment, qualify attributable startup-log collection and verify the parallel-lab rollback reference.
+
+## Fixed storage startup reason candidate registry publication
+
+PASS from 2026-11-28T22:08:21.576268Z to 2026-11-28T22:08:39.439429Z. Published exactly one source-bound API image to `ghcr.io/samuel-santos-engineer/aiquanttradingresearch:r115-storage-reasons-api-afa7a5543328`. The tag preflight found no existing reference. Local identity, platform, source revision `afa7a55433284e7367a3466a4e0caceda226da91`, service user and exposed port matched the qualified candidate before publication.
+
+| Registry readback | Qualified digest |
+| --- | --- |
+| OCI index bytes | `sha256:abc8ad849403249aeb69f18e9878a9147312afaaf4a04fbe206422a1fb603f40` |
+| Linux/amd64 child manifest bytes | `sha256:22a1527f100a9806e29ae4f0f7f28808887b3f506410d9a970ee01823a93594b` |
+| Config descriptor in the verified child | `sha256:a113f0d9319d4f974000ff5a3a4fccd89b618b0895acafc51cdd43552d4cea66` |
+
+The registry index and child manifest hashes matched the local OCI artifacts. The child referenced the config digest previously verified from local bytes. The registry config blob was outside the readback.
+
+The currently deployed parallel-lab image was outside this publication step. Before a separate deployment, verify the configured rollback image and qualify startup-log attribution to the exact main-container attempt. The actual live storage rejection remains unknown.
+
+Registry publications. 1. Azure operations and mutations. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
