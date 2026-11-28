@@ -1464,3 +1464,31 @@ After verifying the configured candidate, allow up to three bounded anonymous `/
 Restore the verified rollback child after observation even if diagnostic acceptance passes, unless the owner explicitly authorizes retention. Reconcile ambiguous writes by readback and never resend. Stop without a rollback PATCH on unexpected image drift. Verify rollback configuration and, if feasible, make one anonymous health observation. Keep diagnostic result, rollback configuration and rollback serving status separate.
 
 D1, D2 and D3 were not run. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`. The next action is direct owner authorization for the dedicated key availability check and the exact temporary image-only experiment.
+
+## Bounded parallel-lab storage diagnostic execution
+
+The owner explicitly approved reading the existing lab key in memory and applying the exact candidate. The temporary experiment ran from 2026-11-28T23:34:01.357633Z through 2026-11-28T23:34:51.577756Z. The exact target was `aiqr115-parallel-lab-wus2-7f5eabb5` in `rg-aiq-r115-parallel-lab-wus2-7f5eabb5`. Historical startup attribution remained outside the gate and was not re-queried.
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| D0 | PASS | Seven HTTP 200 pre-apply management responses verified the exact West US 2 Linux F1 app, healthy plan quota, HTTPS-only, empty startup override, expected settings, port and rollback. The Information logging configuration matched. The dedicated lab key was verified in memory. |
+| D1 | PASS | One image-only PATCH returned 200 at 2026-11-28T23:34:09.790218Z. Config readback matched `sha256:22a1527f100a9806e29ae4f0f7f28808887b3f506410d9a970ee01823a93594b`. |
+| D2 | Diagnostic PASS | One health GET and two strict, correlated snapshot checks classified storage unavailability. A single prospective startup-log request did not yield an attributable marker. |
+| D3 | PASS | One image-only rollback PATCH returned 200 at 2026-11-28T23:34:33.343488Z. Readback matched `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c`. One subsequent health GET returned 200 Alive. |
+
+Candidate source `afa7a55433284e7367a3466a4e0caceda226da91`, OCI index `sha256:abc8ad849403249aeb69f18e9878a9147312afaaf4a04fbe206422a1fb603f40` and config descriptor `sha256:a113f0d9319d4f974000ff5a3a4fccd89b618b0895acafc51cdd43552d4cea66` were previously verified by digest in D0. Pre-apply quota was 0/15 stop requests, 0/3,600,000 daily CPU ms and 0/180,000 short CPU ms. Post-probe quota is unknown. The two submitted PATCH bodies each contained only `linuxFxVersion`. An immediate compare and readback guarded each mutation. Atomic conditional-write support was unverified, leaving a residual concurrent-write interval. No settings or key mutation, explicit restart, original staging or UI access, provider acquisition or import occurred.
+
+| Live observation | UTC request start | Result |
+| --- | --- | --- |
+| Candidate anonymous /health | 2026-11-28T23:34:24.790577Z | 200 literal Alive, TLS verified |
+| Candidate authenticated BTC/USD | 2026-11-28T23:34:25.733455Z | 503 STORAGE_UNAVAILABLE, strict v1.0 and correlation verified |
+| Candidate authenticated ETH/USD | 2026-11-28T23:34:26.653298Z | 503 STORAGE_UNAVAILABLE, strict v1.0 and correlation verified |
+| Restored anonymous /health | 2026-11-28T23:34:50.608686Z | 200 literal Alive |
+
+The prospective startup-log read returned HTTP 200 and `UNSUPPORTED_JSON_ENVELOPE` under the bounded sanitizer. No raw body was retained and no additional log query was made. No storage reason was attributed to the exact main-container attempt. Neither configuration readback nor the available logs attested a running digest.
+
+Operation inventory excluding token acquisition. Ten management reads, including one App Settings list used for the lab key in memory, two image-only management PATCHes, one bounded SCM read, two anonymous health GETs and two authenticated snapshot POSTs. Key output, credential persistence and registry publication. 0.
+
+D4 validation passed seven temporary-experiment synthetic checks, ten existing controller checks, six WP80 observation runner tests, and eight receipt-schema tests. UTF-8/LF and diff checks passed. Existing receipts were preserved.
+
+Decision. Investigate storage qualification and the reason attribution path. The two responses met the diagnostic acceptance criterion. Dataset readiness, ingestion, browser integration and public operation remain unqualified. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.

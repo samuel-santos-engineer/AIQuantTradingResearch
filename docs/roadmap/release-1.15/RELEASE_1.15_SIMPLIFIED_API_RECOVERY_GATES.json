@@ -3351,6 +3351,205 @@
       "rollback_state": "Original image verified configured. No apply or rollback write occurred.",
       "next_action": "Obtain direct owner authorization to check the existing dedicated key in memory and to perform the exact image-only temporary deployment and conditional rollback. Reverify the baseline before applying.",
       "rest": []
+    },
+    {
+      "gate_id": "D0",
+      "attempt": 2,
+      "started_at_utc": "2026-11-28T23:34:01.357633Z",
+      "ended_at_utc": "2026-11-28T23:34:09.790143Z",
+      "status": "PASS",
+      "source_commit": "ea856771a93805fcf642a83454736791a7b2a223",
+      "environment": "staging",
+      "objective": "Clear the dedicated key gate and recheck the exact temporary deployment baseline.",
+      "commands_or_test_ids": [
+        "Read exact parallel lab site, Linux F1 plan, quotas, Information logging, config, App Settings list and immediate image recheck"
+      ],
+      "expected": "Required lab key available in memory and existing target/rollback baseline still matches.",
+      "observed": "Seven pre-apply management responses returned 200. Verified West US 2 Linux F1, Running and enabled, HTTPS-only, empty startup, normal usage and availability, Information filesystem logging, expected runtime settings and port, no platform marker overrides, expected rollback and dedicated key presence/shape in memory. Quota 0/15 stop requests, 0/3600000 daily CPU ms and 0/180000 short CPU ms. Candidate and rollback registry identities passed prior D0. No key output, persistence or replacement.",
+      "exit_codes": {
+        "temporary_experiment": 0
+      },
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Expected rollback child configured.",
+      "next_action": "Apply the exact candidate once.",
+      "rest": []
+    },
+    {
+      "gate_id": "D1",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:34:09.790143Z",
+      "ended_at_utc": "2026-11-28T23:34:11.886829Z",
+      "status": "PASS",
+      "source_commit": "ea856771a93805fcf642a83454736791a7b2a223",
+      "environment": "staging",
+      "objective": "Temporarily configure the qualified diagnostic child.",
+      "commands_or_test_ids": [
+        "Immediate exact config check; one image-only PATCH to config/web; candidate readback"
+      ],
+      "expected": "Configure sha256:22a1527f100a9806e29ae4f0f7f28808887b3f506410d9a970ee01823a93594b only.",
+      "observed": "PATCH HTTP 200 and image readback HTTP 200. Candidate sha256:22a1527f100a9806e29ae4f0f7f28808887b3f506410d9a970ee01823a93594b from afa7a55433284e7367a3466a4e0caceda226da91. Only linuxFxVersion sent. No explicit restart. Atomic conditional write support was not verified. Immediate GET/compare and subsequent readback were used; a concurrent-write interval remains. Configured digest is not running-image attestation.",
+      "exit_codes": {
+        "temporary_experiment": 0
+      },
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 1
+      },
+      "rollback_state": "Rollback pending after bounded observation.",
+      "next_action": "Run bounded candidate health and correlated REST diagnostics.",
+      "rest": []
+    },
+    {
+      "gate_id": "D2",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:34:24.790577Z",
+      "ended_at_utc": "2026-11-28T23:34:32.921882Z",
+      "status": "PASS",
+      "source_commit": "ea856771a93805fcf642a83454736791a7b2a223",
+      "environment": "staging",
+      "objective": "Classify both instrument responses with the approved bounded diagnostic contract.",
+      "commands_or_test_ids": [
+        "One anonymous health GET, authenticated BTC and ETH snapshots, one bounded prospective startup log GET"
+      ],
+      "expected": "Literal Alive then one recognized, schema-valid, correlated response per instrument.",
+      "observed": "Health HTTP 200 Alive at 2026-11-28T23:34:24.790577Z. BTC/USD and ETH/USD each returned schema-valid correlated 503 STORAGE_UNAVAILABLE at 2026-11-28T23:34:25.733455Z and 2026-11-28T23:34:26.653298Z. Optional startup read returned HTTP 200 but UNSUPPORTED_JSON_ENVELOPE. No accepted reason, startup attribution or running digest. The application reported startup storage qualification or existing-state failure. Exact failing predicate remains unknown. No data-ready acceptance.",
+      "exit_codes": {
+        "temporary_experiment": 0
+      },
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Rollback triggered as planned even though diagnostic acceptance passed.",
+      "next_action": "Restore the verified rollback image once.",
+      "rest": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "http_status": 200,
+          "response_schema": "Literal Alive with TLS verified",
+          "data_class": "no data"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/research/snapshot",
+          "http_status": 503,
+          "response_schema": "BTC/USD correlated v1.0 STORAGE_UNAVAILABLE",
+          "data_class": "no data"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/research/snapshot",
+          "http_status": 503,
+          "response_schema": "ETH/USD correlated v1.0 STORAGE_UNAVAILABLE",
+          "data_class": "no data"
+        }
+      ]
+    },
+    {
+      "gate_id": "D3",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:34:32.921882Z",
+      "ended_at_utc": "2026-11-28T23:34:51.577756Z",
+      "status": "PASS",
+      "source_commit": "ea856771a93805fcf642a83454736791a7b2a223",
+      "environment": "staging",
+      "objective": "Restore baseline after the temporary diagnostic.",
+      "commands_or_test_ids": [
+        "Check exact configured candidate; one image-only rollback PATCH; exact rollback config readback; one post-restore health GET"
+      ],
+      "expected": "Restore sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c once and verify configuration plus one health observation if feasible.",
+      "observed": "Rollback PATCH HTTP 200 at 2026-11-28T23:34:33.343488Z, readback HTTP 200 and exact rollback child matched. One anonymous health response at 2026-11-28T23:34:50.608686Z was HTTP 200 literal Alive. Startup reason and running digest attestation remain unknown. Post-probe quota not read.",
+      "exit_codes": {
+        "temporary_experiment": 0
+      },
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 1
+      },
+      "rollback_state": "IMAGE_RESTORED with post-rollback 200 Alive observed.",
+      "next_action": "Preserve restored baseline and investigate storage qualification without import or rollout.",
+      "rest": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "http_status": 200,
+          "response_schema": "Post-rollback literal Alive",
+          "data_class": "no data"
+        }
+      ]
+    },
+    {
+      "gate_id": "D4",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:34:51.577756Z",
+      "ended_at_utc": "2026-11-28T23:36:02Z",
+      "status": "PASS",
+      "source_commit": "ea856771a93805fcf642a83454736791a7b2a223",
+      "environment": "local",
+      "objective": "Preserve sanitized live evidence and validate receipt schema and controller cases.",
+      "commands_or_test_ids": [
+        "Plan and existing controller synthetic self-tests; WP80 observation runner tests; receipt-schema tests; UTF-8/LF and git diff checks"
+      ],
+      "expected": "Append D0-D4 without changing historical receipts or release flags.",
+      "observed": "Seven temporary experiment cases, ten existing controller cases, six observation runner tests and eight receipt tests passed. Evidence distinguishes diagnostic success, rollback configuration, post-rollback health and unresolved startup reason. No release or browser acceptance.",
+      "exit_codes": {
+        "offline_and_receipt_tests": 0
+      },
+      "test_counts": {
+        "passed": 31,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_GATES.json",
+        "tests/runtime/release_1_15/test_recovery_gate_receipts.py"
+      ],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Restored lab baseline preserved.",
+      "next_action": "Storage qualification investigation. Establish safe reason attribution before a new live attempt.",
+      "rest": []
     }
   ]
 }
