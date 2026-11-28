@@ -1593,3 +1593,19 @@ Built with the tracked Dockerfile/bootstrap, cached pinned ASP.NET base, no rest
 Next decision. Separately approve exact-image publication. Any later parallel-lab diagnostic must verify the rollback baseline, read at most one exact allowlisted header value only after a strictly validated matching 503, reject duplicate or unknown values, and restore the baseline after the bounded check. The exact Azure storage rejection and proxy handling of this header remain unknown.
 
 Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Authenticated storage reason header candidate publication
+
+PASS from 2026-11-28T23:57:37.257309Z through 2026-11-28T23:57:59.080323Z. Published exactly one tag, `ghcr.io/samuel-santos-engineer/aiquanttradingresearch:r115-storage-header-api-0092b41d1f96`, from the locally qualified source `0092b41d1f968600f55abc3aefc2364b1ebfc2a1`. The tag preflight found no existing reference. The local image identity, revision, platform, service UID/GID and listener port matched the qualified candidate.
+
+| Registry readback | Digest |
+| --- | --- |
+| OCI index bytes | `sha256:01ceb7ab99fba7766a1053f9d2e8b5db4ac07aa9639688478aa4858b88d97e8f` |
+| Linux/amd64 child bytes | `sha256:a53c1ad98f5dcfc7023d1b10e64f95d1790bd3058775474071b2f01f8a69d529` |
+| Config descriptor from the verified child | `sha256:8550bde28c830e8d37a16f43926c7c162569de202045b6dc5d087d70591f8301` |
+
+The registry index and child byte hashes matched the local OCI artifacts. The child referenced the previously verified local config digest. No registry config blob was fetched.
+
+For a separate bounded parallel-lab-only experiment, verify the fresh rollback configuration and quotas before apply. Preserve the lab key and read it only under explicit approval. Qualify the existing strict snapshot DTO before retaining one exact allowlisted `X-AIQ-Storage-Rejection` value. Missing, duplicate or unknown values leave the reason unresolved. Restore the verified baseline after observation unless the owner separately authorizes retention.
+
+Registry publications. 1. Azure operations and mutations. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
