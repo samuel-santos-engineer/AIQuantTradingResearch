@@ -74,8 +74,10 @@ _MODEL = {
 _DEPENDENCIES = {
     "numpy": "2.5.1", "scipy": "1.18.1", "scikitLearn": "1.9.0", "threadpoolctl": "3.7.0",
 }
-_RUNTIME = {
+_EXPECTED_CPYTHON = "3.13.16"
+_REPORT_RUNTIME_FIELDS = {
     "platform": "linux/amd64",
+    # This field records the frozen base pin, not the running image's identity.
     "pythonBaseDigest": "sha256:8fb4cfa1a2616d7b8e0c2175cc6ad68f5729c34ea8488c0b360d2934b7be9024",
     **_DEPENDENCIES,
 }
@@ -537,8 +539,8 @@ def canonical_report(report: dict) -> bytes:
         _keys(report[key], expected)
         _matches(report[key], expected)
     provenance = report["provenance"]
-    _keys(provenance, (*_RUNTIME, "experimentSourceCommit", "python"))
-    _matches(provenance, _RUNTIME)
+    _keys(provenance, (*_REPORT_RUNTIME_FIELDS, "experimentSourceCommit", "python"))
+    _matches(provenance, _REPORT_RUNTIME_FIELDS)
     if not _hex_digest(provenance["experimentSourceCommit"], 40) or not _python_version(provenance["python"]):
         raise ValueError("invalid experiment provenance")
     _keys(report["splits"], _WINDOWS)
@@ -558,14 +560,18 @@ def canonical_report(report: dict) -> bytes:
 
 
 def _runtime_identity(commit):
+    version = platform.python_version()
     if (sys.platform != "linux" or platform.machine() != "x86_64"
-            or platform.python_implementation() != "CPython" or not _python_version(platform.python_version())):
+            or platform.python_implementation() != "CPython" or version != _EXPECTED_CPYTHON
+            or sys.version_info.releaselevel != "final"):
         raise RuntimeError("unsupported evaluation runtime")
     for package, expected in _DEPENDENCIES.items():
         distribution = "scikit-learn" if package == "scikitLearn" else package
         if metadata.version(distribution) != expected:
             raise RuntimeError("unexpected evaluation dependency version")
-    return {**_RUNTIME, "python": platform.python_version(), "experimentSourceCommit": commit}
+    # WP02-C (#486) must attest the actual immutable image and evaluator revision
+    # independently. Neither the declared base pin nor the supplied commit does so.
+    return {**_REPORT_RUNTIME_FIELDS, "python": version, "experimentSourceCommit": commit}
 
 
 def _report(candles, provenance):
@@ -594,6 +600,25 @@ def _check_output(output):
         raise FileExistsError("output already exists")
 
 
+def _rename_noreplace(source, destination):
+    import ctypes
+
+    # Linux renameat2 moves the staged name and installs the final name in a
+    # single operation. Unsupported libc or filesystems must fail closed.
+    at_fdcwd, rename_noreplace = -100, 1
+    try:
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError as exc:
+        raise OSError("atomic no-clobber rename unavailable") from exc
+    renameat2.argtypes = (
+        ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint,
+    )
+    renameat2.restype = ctypes.c_int
+    if renameat2(at_fdcwd, os.fsencode(source), at_fdcwd, os.fsencode(destination), rename_noreplace) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
 def _publish(output, raw):
     _check_output(output)
     fd, temporary = tempfile.mkstemp(prefix=".ml-evaluation-", dir=output.parent)
@@ -602,9 +627,17 @@ def _publish(output, raw):
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, output)
-    finally:
-        os.unlink(temporary)
+        # Commit point. All fallible staging work is complete and a successful
+        # rename consumes the temporary name without a separate cleanup step.
+        _rename_noreplace(temporary, output)
+    except BaseException as publication_error:
+        try:
+            os.unlink(temporary)
+        except OSError as cleanup_error:
+            # Only the staging name can remain. The runner invalidates the
+            # entire output directory on failure or interruption.
+            raise publication_error from cleanup_error
+        raise
 
 
 class _Parser(argparse.ArgumentParser):
