@@ -3026,6 +3026,40 @@
       "rollback_state": "No Azure mutation or scratch write occurred by Codex.",
       "next_action": "Use an existing authenticated Cloud Shell with Azure CLI 2.90.0 or newer. Open one interactive az webapp exec session on the exact parallel app using /bin/sh. Verify the site, app-container context and UID 1654 before the bounded probe.",
       "rest": []
+    },
+    {
+      "gate_id": "N4",
+      "attempt": 8,
+      "started_at_utc": "2026-11-28T19:31:10.925629Z",
+      "ended_at_utc": "2026-11-28T19:31:10.926973Z",
+      "status": "BLOCKED",
+      "source_commit": "7a4051f48d3ff0fb96cb68772b5c9def0c6c3208",
+      "environment": "staging",
+      "objective": "Verify the authorized Cloud Shell path and the context required by the existing scratch storage probe.",
+      "commands_or_test_ids": [
+        "Azure Cloud Shell az version",
+        "One interactive az webapp exec on the exact parallel lab with /bin/sh",
+        "Read-only fixed shell checks for app identity, lifecycle marker, Worker file presence and UID",
+        "Exit the owned remote shell"
+      ],
+      "expected": "Exact parallel app context and UID 1654 before submitting the storage probe.",
+      "observed": "Azure Cloud Shell CLI 2.91.0 opened an interactive session on the specified app. The fixed checks found the Worker assembly and an instance marker. The expected site name was not verified and the interactive UID was neither 1654 nor root. No context-qualified storage probe was submitted. Exit returned to the Cloud Shell prompt. No key, environment value, instance ID, raw terminal output, dataset files or application payload were captured in the receipt. No scratch write, application configuration change, import or restart occurred.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No application mutation. The owned remote shell was closed.",
+      "next_action": "Prototype a fixed authenticated snapshot error distinction for rejected storage versus missing data inside the running Worker. Preserve the existing storage guard, bounded DTO and public liveness behavior.",
+      "rest": []
     }
   ]
 }

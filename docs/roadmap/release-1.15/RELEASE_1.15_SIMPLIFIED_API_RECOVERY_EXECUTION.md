@@ -1185,3 +1185,13 @@ Next action. Use an existing authenticated Cloud Shell with Azure CLI 2.90.0 or 
 Azure mutations. 0.
 
 For the owner-operated alternative, check az version in the existing Cloud Shell. If it meets the minimum, use az webapp exec --subscription 7f5eabb5-80f5-4369-88be-b14a6de763f1 --resource-group rg-aiq-r115-parallel-lab-wus2-7f5eabb5 --name aiqr115-parallel-lab-wus2-7f5eabb5 --shell /bin/sh. Use the interactive session to receive the probe result. If the connection closes or the UID differs, stop and report the fixed status only. [Microsoft App Service interactive container access](https://learn.microsoft.com/en-us/azure/app-service/configure-linux-open-ssh-session)
+
+## N4 attempt 8
+
+BLOCKED on 7a4051f48d3ff0fb96cb68772b5c9def0c6c3208 from 2026-11-28T19:31:10.925629Z to 2026-11-28T19:31:10.926973Z.
+
+Azure Cloud Shell CLI 2.91.0 opened an interactive session on the specified app. The fixed checks found the Worker assembly and an instance marker. The expected site name was not verified and the interactive UID was neither 1654 nor root. No context-qualified storage probe was submitted. Exit returned to the Cloud Shell prompt. No key, environment value, instance ID, raw terminal output, dataset files or application payload were captured in the receipt. No scratch write, application configuration change, import or restart occurred.
+
+Next action. Prototype a fixed authenticated snapshot error distinction for rejected storage versus missing data inside the running Worker. Preserve the existing storage guard, bounded DTO and public liveness behavior.
+
+Azure mutations. 0.
