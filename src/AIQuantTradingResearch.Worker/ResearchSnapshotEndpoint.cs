@@ -34,12 +34,14 @@ public sealed record ResearchSnapshotTransport
 public static class ResearchSnapshotEndpoint
 {
     private enum StorageQualification { NotObserved, Qualified, Rejected }
+    private const string StorageRejectionHeader = "X-AIQ-Storage-Rejection";
 
     public static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null) =>
         Create(source, apiKey, certificate, port, listenAddress, transport, StorageQualification.NotObserved);
 
     private static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate,
-        int port, IPAddress? listenAddress, ResearchSnapshotTransport? transport, StorageQualification storageQualification)
+        int port, IPAddress? listenAddress, ResearchSnapshotTransport? transport, StorageQualification storageQualification,
+        string? storageRejectionReason = null)
     {
         var platformHttp = transport?.PlatformHttp == true;
         if (platformHttp && !IPAddress.Any.Equals(listenAddress)) throw new ArgumentException("Research configuration unavailable.");
@@ -89,7 +91,10 @@ public static class ResearchSnapshotEndpoint
                 }
                 parsed = ResearchSnapshotJson.Request(buffer.ToArray());
                 if (storageQualification == StorageQualification.Rejected)
-                    throw new ResearchSnapshotException("STORAGE_UNAVAILABLE");
+                {
+                    await Error(context, 503, "STORAGE_UNAVAILABLE", context.RequestAborted, parsed, storageRejectionReason);
+                    return;
+                }
                 var response = source?.Read(parsed, deadline.Token) ?? throw new ResearchSnapshotException("DATASET_NOT_READY");
                 deadline.Token.ThrowIfCancellationRequested();
                 context.Response.ContentType = "application/json; charset=utf-8"; context.Response.ContentLength = response.Length;
@@ -113,12 +118,28 @@ public static class ResearchSnapshotEndpoint
         });
         return app;
     }
-    private static async Task Error(HttpContext context, int status, string code, CancellationToken token, ResearchSnapshotRequest? request = null)
+    private static async Task Error(HttpContext context, int status, string code, CancellationToken token,
+        ResearchSnapshotRequest? request = null, string? storageRejectionReason = null)
     {
         if (context.Response.HasStarted) { context.Abort(); return; }
         var bytes = ResearchSnapshotJson.Serialize(ResearchSnapshotTransformer.Map(("schemaVersion", "1.0"), ("type", "error"),
             ("instrument", request?.Instrument), ("requestEpoch", request?.RequestEpoch), ("observedAt", ResearchSnapshotTransformer.Observation(DateTimeOffset.UtcNow)),
             ("error", ResearchSnapshotTransformer.Map(("code", code), ("message", "Request unavailable."), ("retryAfterSeconds", status is 429 or 503 ? 1 : null)))));
+        if (status == 503 && code == "STORAGE_UNAVAILABLE" && request is not null)
+        {
+            context.Response.Headers[StorageRejectionHeader] = storageRejectionReason switch
+            {
+                "HostOptions" or "PrivatePath" or "KernelEvidence" or "MountPropagation" or "NestedPrivateMount" or
+                    "RootMountIdentity" or "RootMountReadOnly" or "PrivateDirectory" or "StateOpen" or "StateValidation"
+                    => storageRejectionReason,
+                _ => "Unclassified"
+            };
+            context.Response.Headers.CacheControl = "no-store";
+        }
+        else
+        {
+            context.Response.Headers.Remove(StorageRejectionHeader);
+        }
         context.Response.Headers.Connection = "close";
         context.Response.StatusCode = status; context.Response.ContentType = "application/json; charset=utf-8"; context.Response.ContentLength = bytes.Length;
         await context.Response.Body.WriteAsync(bytes, token);
@@ -209,7 +230,7 @@ public static class ResearchSnapshotEndpoint
                     port is < 1 or > 65535))
                 throw new ArgumentException("Research configuration unavailable.");
             await using var app = Create(store is null ? null : new ResearchSnapshotSource(store), key, certificate, port, IPAddress.Parse(addressText),
-                transport, storageQualification);
+                transport, storageQualification, rejectionReason);
             await app.StartAsync();
             await BeginStage("SERVING");
             await diagnostics.WriteLineAsync("Research snapshot listener started.");

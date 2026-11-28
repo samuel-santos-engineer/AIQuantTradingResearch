@@ -310,12 +310,13 @@ class AvailabilityTests(unittest.TestCase):
                          observedAt="2026-10-23T12:01:15.000000Z",
                          error=dict(code=code, message="Request unavailable.", retryAfterSeconds=1)))
 
-    def transport(self, client, data, status=503, error=None):
+    def transport(self, client, data, status=503, error=None, extra_headers=()):
         class Sock:
             def settimeout(self, _): pass
         class Response:
             def __init__(self): self.body = data; self.status = status
-            def getheaders(self): return [("Content-Type", "application/json"), ("Content-Length", str(len(data)))]
+            def getheaders(self):
+                return [("Content-Type", "application/json"), ("Content-Length", str(len(data))), *extra_headers]
             def getheader(self, key, default=None): return dict(self.getheaders()).get(key, default)
             def read1(self, n):
                 chunk, self.body = self.body[:n], self.body[n:]
@@ -341,6 +342,17 @@ class AvailabilityTests(unittest.TestCase):
             self.assertEqual(state, client.availability("BTC/USD"))
             self.assertEqual("NotObserved", client.availability("ETH/USD"))
             self.assertIsNone(client.snapshot("BTC/USD"))
+
+    def test_optional_storage_reason_header_does_not_change_client_contract(self):
+        for code, expected in (("STORAGE_UNAVAILABLE", "DatasetUnavailable"), ("DATASET_NOT_READY", "DatasetMissing")):
+            with self.subTest(code=code):
+                client = m.ResearchSnapshotClient("https://offline.invalid", KEY)
+                self.transport(client, self.error(code), extra_headers=(
+                    ("X-AIQ-Storage-Rejection", "RootMountReadOnly"),
+                    ("Cache-Control", "no-store"),
+                ))
+                self.assertEqual(expected, client.availability("BTC/USD"))
+                self.assertIsNone(client.snapshot("BTC/USD"))
 
     def test_bad_error_payloads_are_not_trusted(self):
         for data in (b'not-json', self.error(instrument="ETH/USD"), self.error(epoch="9"), self.error(code="PRIVATE_CANARY"),
