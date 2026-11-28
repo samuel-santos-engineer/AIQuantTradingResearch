@@ -1407,3 +1407,21 @@ The registry index and child manifest hashes matched the local OCI artifacts. Th
 The currently deployed parallel-lab image was outside this publication step. Before a separate deployment, verify the configured rollback image and qualify startup-log attribution to the exact main-container attempt. The actual live storage rejection remains unknown.
 
 Registry publications. 1. Azure operations and mutations. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Diagnostic deployment read-only preflight
+
+On 2026-11-28, verified the rollback reference and evaluated startup-log attribution for the existing parallel-lab app. The diagnostic candidate remained outside Azure configuration.
+
+| Check | Result |
+| --- | --- |
+| Exact app and rollback configuration, 2026-11-28T22:14:36.064144Z to 2026-11-28T22:14:47.089159Z | ARM site and config/web returned 200. The exact parallel app was Running, enabled, HTTPS-only, normally available and on the expected plan. Startup override was blank. Configured child `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c` matched the expected rollback. |
+| Rollback registry manifest | The exact GHCR child was retrievable by digest. Raw manifest hash and the locally qualified config descriptor matched. |
+| Startup inventory | HTTP 200 with nine metadata records. Recognized fields were date, filename, instance, outcome and sizeBytes. No main-container role or startup-attempt field was observed. |
+| Structured startup summary | HTTP 200 on the exact SCM host. Three entries exposed instance and Startup field names without a recognized explicit container role or attempt identity. No raw body was retained. |
+| Prior deployment file selection | HTTP 200. Three success files matched the previous deployment date. A unique safe file could not be selected, so the conditional named-file fetch was not sent. |
+
+Microsoft documents file selection by filename and filtering by worker instance. Azure CLI source also shows a separate structured startup summary used with ARM runtime status. These routes establish reachability and worker metadata. The observed metadata did not establish an exact main-container startup attempt or running digest. [Azure CLI startup logs](https://learn.microsoft.com/en-us/cli/azure/webapp/log/startup) [Azure CLI App Service implementation](https://github.com/Azure/azure-cli/blob/dev/src/azure-cli/azure/cli/command_modules/appservice/custom.py)
+
+Rollback reference PASS. Startup attribution BLOCKED. No deployment, restart, public serving request, settings or key read, or startup log-file body retrieval. Azure reads. 5, counting two ARM and three SCM requests. Azure mutations. 0. Registry reads. 1. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+Next action. Identify an existing log record that explicitly binds the app's main container to the prior deployment window, for example via the portal main-container filter if that container is visible. Keep the candidate deployment gated until that evidence is available.
