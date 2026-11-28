@@ -1297,3 +1297,19 @@ Azure operations and mutations. 0. Registry publications. 0.
 `PARALLEL_API_HEALTH_ACCEPTED=true` remains historical. Current Azure storage and authenticated dataset readiness remain unknown. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
 
 Review PR #480. Obtain separate authorization for exact-image publication and a bounded parallel-lab-only deployment with rollback to a freshly verified baseline.
+
+## Authenticated storage candidate registry publication
+
+PASS from 2026-11-28T21:37:46.667146Z to 2026-11-28T21:38:10.866075Z. The approved local image from source `24d875094d89b746be1729e14486c500601eeb75` was published once as `ghcr.io/samuel-santos-engineer/aiquanttradingresearch:r115-storage-api-24d875094d89`. The tag preflight found no existing reference. The local image ID, Linux/amd64 platform, source revision, service user, and port matched S3 before publication.
+
+| Registry verification | Digest |
+| --- | --- |
+| OCI index bytes resolved from the tag | `sha256:d0b383e2d5e77b2d0f0f97fee0a0e415ff71fd0357a0468569c54c0d43b98be7` |
+| Linux/amd64 child manifest bytes | `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c` |
+| Config digest in the verified child manifest | `sha256:880c3b29ffbcd20a5d6e48176d58a0d3d6e05b0c756f166bf460c2aed350ad71` |
+
+The registry index and Linux/amd64 child byte hashes matched the local OCI archive verification. The child manifest referenced the exact locally verified config digest. The registry config blob was outside this readback.
+
+Use `ghcr.io/samuel-santos-engineer/aiquanttradingresearch@sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c` as the candidate reference for a separately approved parallel-lab deployment. Verify the current configured rollback digest and qualification gates first. The last recorded configured parallel-lab child is `sha256:a6c05c989ebfff7c6a616ca8e6a598308bf9bf8d0bb49fb8c11af7f866e12b38`. The matching client must be qualified before exposing the new error code to any strict legacy client.
+
+Registry publications. 1. Azure operations and deployments. 0. Current Azure storage and dataset readiness remain unknown. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
