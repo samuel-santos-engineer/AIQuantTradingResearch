@@ -1313,3 +1313,24 @@ The registry index and Linux/amd64 child byte hashes matched the local OCI archi
 Use `ghcr.io/samuel-santos-engineer/aiquanttradingresearch@sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c` as the candidate reference for a separately approved parallel-lab deployment. Verify the current configured rollback digest and qualification gates first. The last recorded configured parallel-lab child is `sha256:a6c05c989ebfff7c6a616ca8e6a598308bf9bf8d0bb49fb8c11af7f866e12b38`. The matching client must be qualified before exposing the new error code to any strict legacy client.
 
 Registry publications. 1. Azure operations and deployments. 0. Current Azure storage and dataset readiness remain unknown. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Authenticated storage candidate parallel-lab deployment
+
+The first attempt from 2026-11-28T21:42:46.310733Z to 2026-11-28T21:43:11.129169Z was BLOCKED at LOGGING_RECHECK with no HTTP status. Site, plan and quota reads returned 200. No configuration write, health probe, settings read or authenticated snapshot followed.
+
+The bounded retry from 2026-11-28T21:43:49.824350Z to 2026-11-28T21:45:01.085250Z verified the logging configuration, Running and enabled site, exact Linux F1 plan, Normal usage and availability, HTTPS-only, blank startup override, expected runtime settings, port 52731 and the existing private key channel. Pre-apply counters were 0/15 stop requests, 0/3,600,000 daily CPU ms and 0/180,000 short-period CPU ms. Post-probe quota was outside scope. The rollback child `sha256:a6c05c989ebfff7c6a616ca8e6a598308bf9bf8d0bb49fb8c11af7f866e12b38` matched fresh ARM configuration and the GHCR manifest byte digest.
+
+One approved image-only PATCH at 2026-11-28T21:43:57.669916Z returned HTTP 200 on `aiqr115-parallel-lab-wus2-7f5eabb5`. Both readbacks matched candidate `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c`. The settings, startup override, UI, original staging and production were outside the mutation scope. No explicit restart, key rotation, registry write, storage probe, data transfer or import occurred.
+
+| Observation | Request UTC | Result |
+| --- | --- | --- |
+| Anonymous GET /health, first observation | 2026-11-28T21:44:12.670376Z | No HTTP response captured |
+| Anonymous GET /health, second observation | 2026-11-28T21:44:57.673554Z | HTTP 200, literal Alive, TLS verified |
+| Authenticated BTC/USD snapshot | 2026-11-28T21:44:58.722755Z | HTTP 503 STORAGE_UNAVAILABLE, strict v1.0 envelope and request correlation verified |
+| Authenticated ETH/USD snapshot | 2026-11-28T21:44:59.605123Z | HTTP 503 STORAGE_UNAVAILABLE, strict v1.0 envelope and request correlation verified |
+
+The bounded diagnostic acceptance passed. The candidate remains configured and conditional rollback was not triggered. The live authenticated handler reported storage qualification rejection for both instruments. The specific guard predicate and runtime image digest remain unverified. Zero snapshots were accepted as data-ready. The lab key was used only in memory for the two authorized requests. The helper defaulted to PLAN_ONLY and passed ten synthetic classifier and apply/rollback checks before live execution.
+
+Azure mutations. 1 image-only PATCH. Registry publications. 0. `PARALLEL_API_HEALTH_ACCEPTED=true` for this bounded observation. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+Next action. Review the existing storage guard and its fixed diagnostic fields to narrow the rejecting condition before any storage change or import.
