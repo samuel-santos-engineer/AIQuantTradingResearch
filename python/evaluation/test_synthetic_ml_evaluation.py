@@ -1,13 +1,18 @@
 """Independent WP02-B checks against the frozen evaluator contract."""
 
+import hashlib
+import io
 import json
 import math
+import os
 import unittest
 import warnings
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from sklearn.exceptions import ConvergenceWarning
@@ -349,6 +354,271 @@ def report_fixture():
             for partition in ("validation", "test")
         },
     }
+
+SOURCE_ROOT = Path("/input/immutable-chart")
+COMMIT = "cafe" * 10
+LOCKED_PACKAGES = {
+    "numpy": "2.5.1",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.9.0",
+    "threadpoolctl": "3.7.0",
+}
+
+
+def fixture_cli(output, python_version="3.13.16", machine="x86_64", packages=None,
+                implementation="CPython"):
+    """Call the release entry point with controlled runtime probes and private output."""
+    versions = LOCKED_PACKAGES if packages is None else packages
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with (
+        patch.object(evaluator, "_OUTPUT_PATH", output),
+        patch.object(evaluator.sys, "platform", "linux"),
+        patch.object(evaluator.platform, "machine", return_value=machine),
+        patch.object(evaluator.platform, "python_implementation", return_value=implementation),
+        patch.object(evaluator.platform, "python_version", return_value=python_version),
+        patch.object(evaluator.metadata, "version", side_effect=versions.__getitem__),
+        patch.dict(os.environ, {}),
+        redirect_stdout(stdout),
+        redirect_stderr(stderr),
+    ):
+        status = evaluator.main([
+            "--source", str(SOURCE_ROOT),
+            "--output", str(output),
+            "--experiment-source-commit", COMMIT,
+        ])
+    return status, stdout.getvalue(), stderr.getvalue()
+
+
+class RuntimeIdentityTests(unittest.TestCase):
+    def test_runtime_mismatch_stops_before_reading_source_or_building_report(self):
+        for mismatch in (
+            {"python_version": "3.13.18"},
+            {"implementation": "PyPy"},
+            {"machine": "aarch64"},
+            {"packages": {**LOCKED_PACKAGES, "scikit-learn": "1.9.1"}},
+        ):
+            with (
+                self.subTest(mismatch=mismatch),
+                TemporaryDirectory() as directory,
+                patch.object(evaluator, "read_source") as read,
+                patch.object(evaluator, "_report") as report,
+            ):
+                status, stdout, stderr = fixture_cli(Path(directory) / "ml-evaluation.json", **mismatch)
+                self.assertEqual(status, 3)
+                read.assert_not_called()
+                report.assert_not_called()
+                self.assertEqual(tuple(Path(directory).iterdir()), ())
+                self.assertEqual(stdout, "")
+                self.assertTrue(0 < len(stderr) < 256)
+
+
+def wire_bytes(value):
+    return (json.dumps(value, separators=(",", ":"), ensure_ascii=True) + "\n").encode("utf-8")
+
+
+def invented_member():
+    row = {
+        "timeUtc": "2026-07-03T00:00:00Z",
+        "open": "10.0000", "high": "12.0000", "low": "9.0000", "close": "11.0000",
+        "volume": "2.000",
+        "sma20": "10.000000000000", "ema20": "10.500000000000",
+        "rsi14": "42.000000000000", "atr14": "1.500000000000",
+        "bollingerLower": "8.000000000000", "bollingerMiddle": "10.000000000000",
+        "bollingerUpper": "12.000000000000",
+        "macd": "-0.500000000000", "macdSignal": "-0.250000000000",
+        "macdHistogram": "-0.250000000000",
+    }
+    return {
+        "instrument": "btc-like-simulation", "interval": "1h", "range": "90D",
+        "datasetFingerprint": "5b187d5bea1fd202077c33713855f9c0518446ce6a8864a5249daa0e7e45dc29",
+        "windowFingerprint": "0346dcb017ad45a4867d34d458db777d02215843f1a555ef7038bf9b80140d9e",
+        "calculationVersion": "aiq-ta-v1", "atrCalculationVersion": "aiq-atr-wilder-v1",
+        "warmup": 250, "calculationCount": 2410,
+        "label": "BTC-like Market Simulation — Synthetic Historical OHLCV",
+        "coverageStartUtc": "2025-10-26T00:00:00Z", "endExclusiveUtc": "2026-10-01T00:00:00Z",
+        "calculationStartUtc": "2026-06-22T14:00:00Z", "publicRuntimeVerified": False,
+        "candles": [row],
+    }
+
+
+def invented_manifest(member):
+    entries = []
+    for interval in ("1h", "4h", "1d"):
+        for window in ("1D", "7D", "30D", "90D"):
+            name = f"{interval}-{window}.json"
+            raw = member if name == "1h-90D.json" else b"{}\n"
+            entries.append({"name": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+    return {
+        "schema": "aiq-chart-handoff-candidate-v4",
+        "generatorVersion": "aiq-synthetic-ohlcv-v1",
+        "seed": 114,
+        "files": entries,
+    }
+
+
+class HandoffRejectionTests(unittest.TestCase):
+    def read_fixture(self, manifest, member, *, expected_manifest=None, expected_member=None,
+                     rejected=False, member_read=True):
+        """Substitute fixture pins and file I/O while running the real read/validation path."""
+        expected_manifest = manifest if expected_manifest is None else expected_manifest
+        expected_member = member if expected_member is None else expected_member
+        files = {"manifest.json": manifest, "1h-90D.json": member}
+        pins = {
+            "manifestSha256": hashlib.sha256(expected_manifest).hexdigest(),
+            "memberSha256": hashlib.sha256(expected_member).hexdigest(),
+            "visibleCount": 1,
+        }
+        with TemporaryDirectory() as directory:
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with (
+                    patch.dict(evaluator._SOURCE, pins),
+                    patch.object(evaluator, "_MEMBER_BYTES", len(expected_member)),
+                    patch.object(evaluator, "_open_source_root", side_effect=lambda _: os.dup(fd)),
+                    patch.object(evaluator, "_read_member", side_effect=lambda _, name, limit: files[name]) as read,
+                    patch.object(evaluator.os, "geteuid", return_value=1000),
+                    patch.object(evaluator.os, "fstatvfs", return_value=SimpleNamespace(f_flag=os.ST_RDONLY)),
+                ):
+                    if rejected:
+                        with self.assertRaises(ValueError):
+                            evaluator.read_source(SOURCE_ROOT)
+                    else:
+                        result = evaluator.read_source(SOURCE_ROOT)
+                        self.assertEqual(tuple(row.close for row in result), (Decimal("11.0000"),))
+                    expected_reads = [("manifest.json", 8192)]
+                    if member_read:
+                        expected_reads.append(("1h-90D.json", 1048576))
+                    self.assertEqual([entry.args[1:] for entry in read.call_args_list], expected_reads)
+            finally:
+                os.close(fd)
+
+    def test_single_invented_member_is_accepted_at_fixture_boundary(self):
+        member = wire_bytes(invented_member())
+        self.read_fixture(wire_bytes(invented_manifest(member)), member)
+
+    def test_manifest_digest_and_malformed_inventory_are_rejected_before_reading_member(self):
+        member = wire_bytes(invented_member())
+        manifest = invented_manifest(member)
+        clean = wire_bytes(manifest)
+        self.read_fixture(clean.replace(b"114", b"115", 1), member, expected_manifest=clean,
+                          rejected=True, member_read=False)
+        for malformed in (
+            clean.replace(b'"seed":114', b'"seed":114,"seed":114'),
+            wire_bytes({**manifest, "generatorVersion": "invented-generator"}),
+            wire_bytes({**manifest, "files": manifest["files"][::-1]}),
+            wire_bytes({**manifest, "files": manifest["files"][:-1]}),
+        ):
+            with self.subTest(manifest=malformed[:120]):
+                self.read_fixture(malformed, member, rejected=True, member_read=False)
+
+    def test_member_digest_and_length_are_checked_against_fixture_pins(self):
+        member = wire_bytes(invented_member())
+        manifest = wire_bytes(invented_manifest(member))
+        for changed in (member[:-1], member.replace(b"11.0000", b"10.0000")):
+            with self.subTest(length=len(changed)):
+                self.read_fixture(manifest, changed, expected_member=member, rejected=True)
+
+    def test_authenticated_member_with_malformed_payload_or_row_is_rejected(self):
+        clean = wire_bytes(invented_member())
+        for name, raw in (
+            ("duplicate", clean.replace(b'"warmup":250', b'"warmup":250,"warmup":250')),
+            ("unknown field", clean.replace(b'"warmup":250', b'"warmup":250,"unknown":0')),
+            ("wrong window", clean.replace(b'"90D"', b'"30D"')),
+            ("bad grid", clean.replace(b"2026-07-03T00:00:00Z", b"2026-07-03T00:30:00Z")),
+            ("bad decimal", clean.replace(b'"11.0000"', b'"11.0"')),
+            ("nonfinite", clean.replace(b'"11.0000"', b"NaN")),
+        ):
+            with self.subTest(name=name):
+                self.read_fixture(wire_bytes(invented_manifest(raw)), raw, rejected=True)
+
+
+class PublicationTests(unittest.TestCase):
+    RAW = b'{"fixture":true}\n'
+
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.directory = Path(directory)
+        self.output = self.directory / "ml-evaluation.json"
+        self.enterContext(patch.object(evaluator, "read_source", return_value=()))
+        self.enterContext(patch.object(evaluator, "_report", return_value=self.RAW))
+
+    def test_success_publishes_complete_bytes_and_removes_staging(self):
+        status, stdout, stderr = fixture_cli(self.output)
+        self.assertEqual((status, stdout, stderr), (0, "", ""))
+        self.assertEqual(self.output.read_bytes(), self.RAW)
+        self.assertEqual(list(self.directory.iterdir()), [self.output])
+
+    def test_staging_sync_failure_returns_five_and_leaves_directory_empty(self):
+        with patch.object(evaluator.os, "fsync", side_effect=OSError("invented sync failure")) as sync:
+            status, stdout, stderr = fixture_cli(self.output)
+        sync.assert_called()
+        self.assertEqual(status, 5)
+        self.assertEqual(stdout, "")
+        self.assertTrue(0 < len(stderr) < 256)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_promotion_failure_returns_five_and_removes_staging(self):
+        def fail_promotion(staged, final):
+            self.assertEqual(Path(final), self.output)
+            self.assertFalse(self.output.exists())
+            self.assertEqual(Path(staged).read_bytes(), self.RAW)
+            raise PermissionError("invented promotion failure")
+
+        with patch.object(evaluator, "_rename_noreplace", side_effect=fail_promotion) as promote:
+            status, stdout, stderr = fixture_cli(self.output)
+        promote.assert_called_once()
+        self.assertEqual(status, 5)
+        self.assertEqual(stdout, "")
+        self.assertTrue(0 < len(stderr) < 256)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_commit_consumes_staging_without_requiring_unlink(self):
+        with patch.object(evaluator.os, "unlink", side_effect=PermissionError("invented unlink fault")) as unlink:
+            status, stdout, stderr = fixture_cli(self.output)
+        unlink.assert_not_called()
+        self.assertEqual((status, stdout, stderr), (0, "", ""))
+        self.assertEqual(self.output.read_bytes(), self.RAW)
+        self.assertEqual(list(self.directory.iterdir()), [self.output])
+
+    def test_concurrent_output_wins_without_overwrite_or_staging_residue(self):
+        promote = evaluator._rename_noreplace
+        competing = b"competitor\n"
+
+        def race(staged, final):
+            self.assertEqual(Path(staged).read_bytes(), self.RAW)
+            self.assertFalse(Path(final).exists())
+            Path(final).write_bytes(competing)
+            return promote(staged, final)
+
+        with patch.object(evaluator, "_rename_noreplace", side_effect=race) as rename:
+            status, _, _ = fixture_cli(self.output)
+        rename.assert_called_once()
+        self.assertEqual(status, 5)
+        self.assertEqual(self.output.read_bytes(), competing)
+        self.assertEqual(list(self.directory.iterdir()), [self.output])
+
+    def test_failed_promotion_and_failed_cleanup_cannot_leave_a_final_report(self):
+        with (
+            patch.object(evaluator, "_rename_noreplace", side_effect=PermissionError("invented rename fault")),
+            patch.object(evaluator.os, "unlink", side_effect=PermissionError("invented cleanup fault")) as unlink,
+        ):
+            status, stdout, stderr = fixture_cli(self.output)
+        unlink.assert_called_once()
+        self.assertEqual(status, 5)
+        self.assertEqual(stdout, "")
+        self.assertTrue(0 < len(stderr) < 256)
+        self.assertFalse(self.output.exists())
+        staged = Path(unlink.call_args.args[0])
+        self.assertEqual(list(self.directory.iterdir()), [staged])
+        # Withheld unlink leaves an uncommitted name for runner-level invalidation.
+        self.assertEqual(staged.read_bytes(), self.RAW)
+
+    def test_existing_output_is_preserved(self):
+        self.output.write_bytes(b"existing\n")
+        status, _, _ = fixture_cli(self.output)
+        self.assertEqual(status, 5)
+        self.assertEqual(self.output.read_bytes(), b"existing\n")
+        self.assertEqual(list(self.directory.iterdir()), [self.output])
 
 
 if __name__ == "__main__":
