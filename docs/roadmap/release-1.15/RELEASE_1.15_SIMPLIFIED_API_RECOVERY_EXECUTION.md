@@ -1557,3 +1557,39 @@ Preserved historical receipts including D0-D4. Updated two synthetic negative te
 Next proposed scope for separate approval. On the existing authenticated `503 STORAGE_UNAVAILABLE` response only, project one ASCII allowlisted reason from the startup capture in a bounded header. Preserve the response body and emit the header only after existing authentication and request validation. Qualify strict allowlist, unauthenticated non-disclosure and existing client compatibility locally. No raw details, new endpoint, new scratch probe or historical log collection.
 
 C0 PASS, C1 BLOCKED, C2 BLOCKED, C3 BLOCKED for a new candidate with baseline regression PASS, C4 PASS. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Authenticated storage reason header qualification
+
+PASS locally. The existing authenticated, schema-valid `503 STORAGE_UNAVAILABLE` response includes one `X-AIQ-Storage-Rejection` header when the Worker is serving its storage fallback. The response body, request correlation, status and generic message remain intact. The header accepts only the 11 previously defined reason values, with a fixed `Unclassified` fallback for any unexpected input. `Cache-Control: no-store` protects the diagnostic response from reuse by intermediaries. The Worker does not echo the request header. The storage guard, TLS, authentication, liveness, logging and chart client behavior stay intact.
+
+| Focused qualification | Passed | Exit |
+| --- | ---: | ---: |
+| .NET storage boundary, endpoint, initializer | 134 | 0 |
+| Python strict snapshot client | 36 | 0 |
+| Python chart, existing virtual environment | 56 | 0 |
+| Receipt schema | 8 | 0 |
+| Owned Linux/amd64 REST fixtures | 15 | 0 |
+
+```powershell
+dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStateInitializationTests' --verbosity quiet
+python -B -m unittest discover -s python/presentation -p 'test_research_snapshot_client.py' -q
+& $projectVenvPython -B -m unittest discover -s python/presentation -p 'test_research_chart.py' -q
+python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q
+python -B qualify_authenticated_storage_header.py 0092b41d1f968600f55abc3aefc2364b1ebfc2a1 aiq-r115-storage-header:api-0092b41d1f96
+```
+
+The header vocabulary matched the existing startup collector exactly. Actual Linux negative fixtures verified the header and no-store on the two instruments, including read-only root, host options, wrong private path, tmpfs root coverage, nested private mount, bad directory mode and corrupt synthetic SQLite. The exact HTTP error DTO still validated. Health, 401 for missing and wrong keys, malformed/unsupported/oversized authenticated requests (400/422/413), qualified empty `503 DATASET_NOT_READY` and full 200 responses had no reason header. The ready fixture retained numeric BTC volume, unavailable ETH volume and C# analytics. Fatal UID, transport and listener checks still exited 1. Existing .NET analyzer and Streamlit bare-mode warnings were nonfatal. The Windows Linux-only test body remains OS-gated, and the real Linux matrix verifies the serving behavior separately.
+
+| Source and local artifact | Identity |
+| --- | --- |
+| Source commit and tree | `0092b41d1f968600f55abc3aefc2364b1ebfc2a1`, `607bf16dc298cca2cb829f0b74598972ebf25727` |
+| Context manifest | `sha256:2a2a8da7b82fe537621190887d496c4ba12a4dbbae48ca45d52287bb51bc468e` |
+| OCI index | `sha256:01ceb7ab99fba7766a1053f9d2e8b5db4ac07aa9639688478aa4858b88d97e8f` |
+| Linux/amd64 child | `sha256:a53c1ad98f5dcfc7023d1b10e64f95d1790bd3058775474071b2f01f8a69d529` |
+| Config | `sha256:8550bde28c830e8d37a16f43926c7c162569de202045b6dc5d087d70591f8301` |
+
+Built with the tracked Dockerfile/bootstrap, cached pinned ASP.NET base, no restore, no pull and network-disabled build instructions. Verified the local OCI bytes, revision, UID/GID and port. Removed owned test containers, archive and build context. The local image and synthetic driver are retained. Driver SHA-256 is `2895692c453c0ca751cf046ba0463f3b0df3ad74f9d510adaff4a4eddff35240`.
+
+Next decision. Separately approve exact-image publication. Any later parallel-lab diagnostic must verify the rollback baseline, read at most one exact allowlisted header value only after a strictly validated matching 503, reject duplicate or unknown values, and restore the baseline after the bounded check. The exact Azure storage rejection and proxy handling of this header remain unknown.
+
+Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
