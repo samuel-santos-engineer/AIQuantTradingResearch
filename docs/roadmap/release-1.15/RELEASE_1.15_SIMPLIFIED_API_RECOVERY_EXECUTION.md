@@ -1195,3 +1195,29 @@ Azure Cloud Shell CLI 2.91.0 opened an interactive session on the specified app.
 Next action. Prototype a fixed authenticated snapshot error distinction for rejected storage versus missing data inside the running Worker. Preserve the existing storage guard, bounded DTO and public liveness behavior.
 
 Azure mutations. 0.
+
+## S0 attempt 1
+
+PASS on bc451bedf3b9dc717d5d3ba9e2df8997088752e9 from 2026-11-28T21:08:22.741058Z to 2026-11-28T21:08:22.745716Z.
+
+The platform startup catch clears the serving store after expected qualification errors. The endpoint currently maps every null source to DATASET_NOT_READY. D4-A lists an exact fixed error vocabulary and the Python client rejects unknown codes. This owner-scoped additive proposal retains the request, correlation, bounded v1.0 DTO and all existing errors. The matching client will recognize the new 503 code and reuse the existing DatasetUnavailable presentation state. Older strict clients require a coordinated client-first rollout to recognize the new code. This local PR does not authorize any rollout. No Azure or registry operation.
+
+Next action. Carry a typed startup outcome through the authenticated handler and qualify the response table locally.
+
+Azure mutations. 0.
+
+### Authenticated storage response contract
+
+This owner-scoped change carries the result of the real startup qualification in [ResearchSnapshotEndpoint.cs](../../../src/AIQuantTradingResearch.Worker/ResearchSnapshotEndpoint.cs) and preserves the checks in [ResearchStorageBoundary.cs](../../../src/AIQuantTradingResearch.Infrastructure/Persistence/Sqlite/ResearchStorageBoundary.cs). The standalone scratch probe is unnecessary for serving classification and stays outside the request path.
+
+| Validated request outcome | HTTP and response |
+| --- | --- |
+| No valid API key | 401 UNAUTHORIZED. No storage disclosure. |
+| Expected storage qualification rejection after platform identity and transport validation | 503 STORAGE_UNAVAILABLE. Generic existing bounded error envelope. |
+| Qualified storage with no source or chart data | 503 DATASET_NOT_READY through the existing data readiness path. |
+| Qualified available snapshot | 200 with the existing v1.0 snapshot DTO. |
+| Anonymous GET /health after listener startup | 200 literal Alive independent of storage. |
+
+Run authentication and existing request validation before any storage response. Derive the rejection only from the bounded startup code path. Keep unexpected startup errors fatal. Keep the startup UID and transport checks and the storage guard. Existing direct endpoint callers without a qualification observation retain their documented missing-source behavior. Extend the fixed 503 allowlist in the [Python client](../../../python/presentation/research_snapshot_client.py) and reuse DatasetUnavailable in the chart. A separately authorized rollout must qualify the updated client before exposing the server code to any strict client. The [D4-A proposal](RELEASE_1.15_WP01_FOUNDATIONAL_CONTRACT_PROPOSALS.md#d4-a-error-envelope-and-conformance) and historical receipts are preserved.
+
+Validate C# and Python shape, bounds, failure precedence, last-good retention and chart behavior. In the pinned local image, run synthetic guards and the existing strict initializer for a ready pair. No import into Azure, provider request, publication or deployment is part of S0?S3.

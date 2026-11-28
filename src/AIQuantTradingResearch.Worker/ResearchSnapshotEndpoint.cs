@@ -33,7 +33,13 @@ public sealed record ResearchSnapshotTransport
 
 public static class ResearchSnapshotEndpoint
 {
-    public static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null)
+    private enum StorageQualification { NotObserved, Qualified, Rejected }
+
+    public static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null) =>
+        Create(source, apiKey, certificate, port, listenAddress, transport, StorageQualification.NotObserved);
+
+    private static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate,
+        int port, IPAddress? listenAddress, ResearchSnapshotTransport? transport, StorageQualification storageQualification)
     {
         var platformHttp = transport?.PlatformHttp == true;
         if (platformHttp && !IPAddress.Any.Equals(listenAddress)) throw new ArgumentException("Research configuration unavailable.");
@@ -82,6 +88,8 @@ public static class ResearchSnapshotEndpoint
                     buffer.Write(chunk, 0, count);
                 }
                 parsed = ResearchSnapshotJson.Request(buffer.ToArray());
+                if (storageQualification == StorageQualification.Rejected)
+                    throw new ResearchSnapshotException("STORAGE_UNAVAILABLE");
                 var response = source?.Read(parsed, deadline.Token) ?? throw new ResearchSnapshotException("DATASET_NOT_READY");
                 deadline.Token.ThrowIfCancellationRequested();
                 context.Response.ContentType = "application/json; charset=utf-8"; context.Response.ContentLength = response.Length;
@@ -167,9 +175,11 @@ public static class ResearchSnapshotEndpoint
                 setting("AIQ_RESEARCH_TLS_PASSWORD"));
             await BeginStage("STORAGE");
             SqliteResearchStateStore? servingStore;
+            StorageQualification storageQualification;
             try
             {
                 servingStore = OpenValidatedServingStore(directory);
+                storageQualification = StorageQualification.Qualified;
             }
             catch (Exception error) when (transport.PlatformHttp &&
                 error is ResearchUnavailableException or IOException or UnauthorizedAccessException)
@@ -178,6 +188,7 @@ public static class ResearchSnapshotEndpoint
                 await diagnostics.WriteLineAsync("Research snapshot storage unavailable. stage=STORAGE");
                 await diagnostics.FlushAsync();
                 servingStore = null;
+                storageQualification = StorageQualification.Rejected;
             }
             using var store = servingStore;
             await BeginStage("LISTENER");
@@ -190,7 +201,8 @@ public static class ResearchSnapshotEndpoint
                 (!int.TryParse(localPort, NumberStyles.None, CultureInfo.InvariantCulture, out port) ||
                     port is < 1 or > 65535))
                 throw new ArgumentException("Research configuration unavailable.");
-            await using var app = Create(store is null ? null : new ResearchSnapshotSource(store), key, certificate, port, IPAddress.Parse(addressText), transport);
+            await using var app = Create(store is null ? null : new ResearchSnapshotSource(store), key, certificate, port, IPAddress.Parse(addressText),
+                transport, storageQualification);
             await app.StartAsync();
             await BeginStage("SERVING");
             await diagnostics.WriteLineAsync("Research snapshot listener started.");

@@ -154,8 +154,17 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
         await app.StartAsync();
         using var client = Client(app.Urls.Single(), cert);
         Assert.Equal("Alive", await client.GetStringAsync("/health"));
-        using var denied = await client.PostAsync("/v1/research/snapshot", Body(instrument));
-        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        foreach (var invalidKey in new string?[] { null, "fake-incorrect-service-key" })
+        {
+            if (invalidKey is not null) client.DefaultRequestHeaders.Add("X-API-Key", invalidKey);
+            using var denied = await client.PostAsync("/v1/research/snapshot", Body(instrument));
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            using var denial = JsonDocument.Parse(await denied.Content.ReadAsByteArrayAsync());
+            Assert.Equal("UNAUTHORIZED", denial.RootElement.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, denial.RootElement.GetProperty("instrument").ValueKind);
+            Assert.Equal(JsonValueKind.Null, denial.RootElement.GetProperty("requestEpoch").ValueKind);
+        }
+        client.DefaultRequestHeaders.Remove("X-API-Key");
         client.DefaultRequestHeaders.Add("X-API-Key", Key);
         using var missing = await client.PostAsync("/v1/research/snapshot", Body(instrument));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, missing.StatusCode);

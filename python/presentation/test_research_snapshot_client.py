@@ -333,6 +333,7 @@ class AvailabilityTests(unittest.TestCase):
 
     def test_validated_errors_are_distinct_without_response_text_leakage(self):
         for status, code, state in ((503, "DATASET_NOT_READY", "DatasetMissing"), (503, "DATA_UNAVAILABLE", "DatasetUnavailable"),
+                                    (503, "STORAGE_UNAVAILABLE", "DatasetUnavailable"),
                                     (401, "UNAUTHORIZED", "AuthenticationRejected"), (429, "RATE_LIMITED", "RateLimited"),
                                     (504, "DEADLINE_EXCEEDED", "TimedOut")):
             client = m.ResearchSnapshotClient("https://offline.invalid", KEY)
@@ -348,6 +349,13 @@ class AvailabilityTests(unittest.TestCase):
             self.transport(client, data)
             self.assertEqual("InvalidResponse", client.availability("BTC/USD"))
 
+    def test_storage_error_requires_matching_status_and_request(self):
+        for status, instrument, epoch in ((401, "BTC/USD", "1"), (503, "ETH/USD", "1"), (503, "BTC/USD", "2")):
+            with self.subTest(status=status, instrument=instrument, epoch=epoch):
+                client = m.ResearchSnapshotClient("https://offline.invalid", KEY)
+                self.transport(client, self.error("STORAGE_UNAVAILABLE", instrument, epoch), status)
+                self.assertEqual("InvalidResponse", client.availability("BTC/USD"))
+
     def test_unreachable_and_timeout_are_distinct(self):
         for error, state in ((OSError("PRIVATE_CANARY"), "Unreachable"), (TimeoutError("PRIVATE_CANARY"), "TimedOut")):
             client = m.ResearchSnapshotClient("https://offline.invalid", KEY)
@@ -355,13 +363,15 @@ class AvailabilityTests(unittest.TestCase):
             self.assertEqual(state, client.availability("BTC/USD"))
 
     def test_failure_retains_last_good_but_never_calls_it_connected(self):
-        client = m.ResearchSnapshotClient("https://offline.invalid", KEY)
-        client.begin("BTC/USD"); client.accept(wire(full()), "BTC/USD", 1)
-        before = client.snapshot("BTC/USD")
-        self.transport(client, self.error(epoch="2"))
-        self.assertEqual(before, client.snapshot("BTC/USD"))
-        self.assertEqual("DatasetMissing", client.availability("BTC/USD"))
-        self.assertEqual("Disconnected", client.connection_state("BTC/USD")[0])
+        for code, state in (("DATASET_NOT_READY", "DatasetMissing"), ("STORAGE_UNAVAILABLE", "DatasetUnavailable")):
+            with self.subTest(code=code):
+                client = m.ResearchSnapshotClient("https://offline.invalid", KEY)
+                client.begin("BTC/USD"); client.accept(wire(full()), "BTC/USD", 1)
+                before = client.snapshot("BTC/USD")
+                self.transport(client, self.error(code, epoch="2"))
+                self.assertEqual(before, client.snapshot("BTC/USD"))
+                self.assertEqual(state, client.availability("BTC/USD"))
+                self.assertEqual("Disconnected", client.connection_state("BTC/USD")[0])
 
     def test_ready_and_empty_are_not_health_or_current_market_claims(self):
         for empty, state in ((False, "Ready"), (True, "DatasetEmpty")):

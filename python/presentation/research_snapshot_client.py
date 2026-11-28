@@ -47,7 +47,8 @@ def failure_reason(data, status, instrument, epoch):
     retry = error["retryAfterSeconds"]
     require(retry is None or type(retry) is int and retry == 1)
     reasons = {(401, "UNAUTHORIZED"): "AuthenticationRejected", (503, "DATASET_NOT_READY"): "DatasetMissing",
-               (503, "DATA_UNAVAILABLE"): "DatasetUnavailable", (429, "RATE_LIMITED"): "RateLimited",
+               (503, "DATA_UNAVAILABLE"): "DatasetUnavailable", (503, "STORAGE_UNAVAILABLE"): "DatasetUnavailable",
+               (429, "RATE_LIMITED"): "RateLimited",
                (504, "DEADLINE_EXCEEDED"): "TimedOut"}
     require((status, error["code"]) in reasons)
     return reasons[status, error["code"]]

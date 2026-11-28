@@ -3060,6 +3060,39 @@
       "rollback_state": "No application mutation. The owned remote shell was closed.",
       "next_action": "Prototype a fixed authenticated snapshot error distinction for rejected storage versus missing data inside the running Worker. Preserve the existing storage guard, bounded DTO and public liveness behavior.",
       "rest": []
+    },
+    {
+      "gate_id": "S0",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T21:08:22.741058Z",
+      "ended_at_utc": "2026-11-28T21:08:22.745716Z",
+      "status": "PASS",
+      "source_commit": "bc451bedf3b9dc717d5d3ba9e2df8997088752e9",
+      "environment": "local",
+      "objective": "Reconcile the authenticated storage distinction with the existing private snapshot contract and strict client.",
+      "commands_or_test_ids": [
+        "Inspect Worker RunAsync, OpenValidatedServingStore, Create, ResearchStorageBoundary and the existing probe",
+        "Inspect D4-A response semantics, snapshot client error allowlist, chart mapping and existing regression tests",
+        "Verify open PR #480 at the expected head"
+      ],
+      "expected": "Identify the conflation and define a coordinated wire-compatible deployment boundary and focused test plan.",
+      "observed": "The platform startup catch clears the serving store after expected qualification errors. The endpoint currently maps every null source to DATASET_NOT_READY. D4-A lists an exact fixed error vocabulary and the Python client rejects unknown codes. This owner-scoped additive proposal retains the request, correlation, bounded v1.0 DTO and all existing errors. The matching client will recognize the new 503 code and reuse the existing DatasetUnavailable presentation state. Older strict clients require a coordinated client-first rollout to recognize the new code. This local PR does not authorize any rollout. No Azure or registry operation.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No Azure writes or registry publication.",
+      "next_action": "Carry a typed startup outcome through the authenticated handler and qualify the response table locally.",
+      "rest": []
     }
   ]
 }
