@@ -3550,6 +3550,214 @@
       "rollback_state": "Restored lab baseline preserved.",
       "next_action": "Storage qualification investigation. Establish safe reason attribution before a new live attempt.",
       "rest": []
+    },
+    {
+      "gate_id": "C0",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:49:40Z",
+      "ended_at_utc": "2026-11-28T23:49:40Z",
+      "status": "PASS",
+      "source_commit": "6398961f3bd358d8dbfe9e8fdb5a1b0749cf0eea",
+      "environment": "local",
+      "objective": "Map the real storage guard invariants and diagnostic limits.",
+      "commands_or_test_ids": [
+        "Inspect ResearchStorageBoundary, ResearchWriterOwnership, ResearchSnapshotEndpoint, tracked bootstrap/Dockerfile, storage and initializer tests and WP09 governance"
+      ],
+      "expected": "Concrete guard matrix and a testable compatibility hypothesis.",
+      "observed": "The staging path requires the approved UID, explicit host/mount options, a writable container-root overlay, private directory and qualified existing state. The parser rejects shared/master anywhere. Documented WP09 isolation and no-shared/master contract provide no explicit disjoint exception. No local record establishes actual Azure mount topology.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No Azure calls, mutations or registry publication. Historical restored image only.",
+      "next_action": "Compare synthetic propagation rows and real unprivileged Linux control layouts.",
+      "rest": []
+    },
+    {
+      "gate_id": "C1",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:49:40Z",
+      "ended_at_utc": "2026-11-28T23:49:40Z",
+      "status": "BLOCKED",
+      "source_commit": "6398961f3bd358d8dbfe9e8fdb5a1b0749cf0eea",
+      "environment": "local",
+      "objective": "Determine whether the current guard falsely rejects a contract-compliant layout.",
+      "commands_or_test_ids": [
+        "dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStateInitializationTests' --verbosity quiet",
+        "python -B qualify_compatibility_baseline.py afa7a55433284e7367a3466a4e0caceda226da91 aiq-r115-storage-reasons:api-afa7a5543328"
+      ],
+      "expected": "A layout demonstrably within approved invariants rejects before the correction.",
+      "observed": "Disjoint shared and master fixtures rejected with MountPropagation under current policy. Added ancestor master and descendant shared synthetic negatives. The real unprivileged Docker disjoint unshared control qualified and the nested/private bad layouts rejected. Synthetic propagation rows do not establish a safe exception or describe live Azure. No contract-compliant rejecting layout demonstrated.",
+      "exit_codes": {
+        "linux_baseline": 0
+      },
+      "test_counts": {
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [
+        "tests/AIQuantTradingResearch.Infrastructure.Tests/ResearchStorageBoundaryTests.cs"
+      ],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No Azure calls, mutations or registry publication. Historical restored image only.",
+      "next_action": "Request separate approval for a bounded authenticated-only fixed-enum reason projection from the existing Worker storage fallback; collect no raw logs, filesystem data, or identifiers.",
+      "rest": []
+    },
+    {
+      "gate_id": "C2",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:49:40Z",
+      "ended_at_utc": "2026-11-28T23:49:40Z",
+      "status": "BLOCKED",
+      "source_commit": "6398961f3bd358d8dbfe9e8fdb5a1b0749cf0eea",
+      "environment": "local",
+      "objective": "Correct only a demonstrable guard overconstraint.",
+      "commands_or_test_ids": [
+        "C1 decision review"
+      ],
+      "expected": "Change the narrowest condition only after a safe falsifying regression.",
+      "observed": "C1 blocked. No production code, guard, API schema or fixed diagnostic code changed.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No Azure calls, mutations or registry publication. Historical restored image only.",
+      "next_action": "Request separate approval for a bounded authenticated-only fixed-enum reason projection from the existing Worker storage fallback; collect no raw logs, filesystem data, or identifiers.",
+      "rest": []
+    },
+    {
+      "gate_id": "C3",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:49:40Z",
+      "ended_at_utc": "2026-11-28T23:49:40Z",
+      "status": "BLOCKED",
+      "source_commit": "6398961f3bd358d8dbfe9e8fdb5a1b0749cf0eea",
+      "environment": "local",
+      "objective": "Run focused regression and qualify a new immutable image only after a proven correction.",
+      "commands_or_test_ids": [
+        "dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStateInitializationTests' --verbosity quiet",
+        "python -B -m unittest discover -s python/presentation -p 'test_research_snapshot_client.py' -q",
+        "& $projectVenvPython -B -m unittest discover -s python/presentation -p 'test_research_chart.py' -q",
+        "python -B -m unittest discover -s eng/azure-cli/r1.15-qualification -p 'test_wp80_diagnostic_error.py' -q",
+        "python -B qualify_compatibility_baseline.py afa7a55433284e7367a3466a4e0caceda226da91 aiq-r115-storage-reasons:api-afa7a5543328"
+      ],
+      "expected": "All focused tests pass and a new source-bound candidate qualifies after an approved correction.",
+      "observed": "134 .NET, 35 client, 56 chart, 127 diagnostic and 15 Linux baseline cases passed. The focused suite reported existing warnings and Windows OS-gated branches. The existing exact baseline image was reused; no build, new image or OCI claim because C1/C2 blocked. Actual Linux verified health, no-data, rejected storage, auth, validation, both ready pairs and mixed volume. State-open rejection ran in Linux; post-open state validation negative ran in .NET.",
+      "exit_codes": {
+        "dotnet": 0,
+        "client": 0,
+        "chart": 0,
+        "diagnostic": 0,
+        "linux_baseline": 0
+      },
+      "test_counts": {
+        "passed": 367,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No Azure calls, mutations or registry publication. Historical restored image only.",
+      "next_action": "Request separate approval for a bounded authenticated-only fixed-enum reason projection from the existing Worker storage fallback; collect no raw logs, filesystem data, or identifiers.",
+      "rest": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "http_status": 200,
+          "response_schema": "Literal Alive",
+          "data_class": "no data"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/research/snapshot",
+          "http_status": 401,
+          "response_schema": "UNAUTHORIZED",
+          "data_class": "no data"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/research/snapshot",
+          "http_status": 503,
+          "response_schema": "STORAGE_UNAVAILABLE and DATASET_NOT_READY",
+          "data_class": "no data"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/research/snapshot",
+          "http_status": 200,
+          "response_schema": "Strict full DTO for BTC and ETH, numeric BTC volume and null ETH volume",
+          "data_class": "fixture"
+        }
+      ]
+    },
+    {
+      "gate_id": "C4",
+      "attempt": 1,
+      "started_at_utc": "2026-11-28T23:49:40Z",
+      "ended_at_utc": "2026-11-28T23:49:40Z",
+      "status": "PASS",
+      "source_commit": "6398961f3bd358d8dbfe9e8fdb5a1b0749cf0eea",
+      "environment": "local",
+      "objective": "Append C0?C4 evidence and preserve prior D0?D4 receipts.",
+      "commands_or_test_ids": [
+        "python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q",
+        "UTF-8/LF/no BOM, exact paths, git diff --check"
+      ],
+      "expected": "Preserve historical evidence and leave the existing PR open.",
+      "observed": "Eight receipt-schema tests passed. Appended blockers, exact local evidence and separately approvable next diagnostic. Azure operations/mutations and registry publications zero. PUBLIC_RUNTIME_VERIFIED=False and liveAttemptReady=false.",
+      "exit_codes": {
+        "receipt_schema": 0,
+        "diff_encoding": 0
+      },
+      "test_counts": {
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md"
+      ],
+      "changed_files": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_GATES.json",
+        "tests/runtime/release_1_15/test_recovery_gate_receipts.py",
+        "tests/AIQuantTradingResearch.Infrastructure.Tests/ResearchStorageBoundaryTests.cs"
+      ],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "No Azure calls, mutations or registry publication. Historical restored image only.",
+      "next_action": "Request separate approval for a bounded authenticated-only fixed-enum reason projection from the existing Worker storage fallback; collect no raw logs, filesystem data, or identifiers.",
+      "rest": []
     }
   ]
 }

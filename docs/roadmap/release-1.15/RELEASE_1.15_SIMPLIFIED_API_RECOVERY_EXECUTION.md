@@ -1492,3 +1492,68 @@ Operation inventory excluding token acquisition. Ten management reads, including
 D4 validation passed seven temporary-experiment synthetic checks, ten existing controller checks, six WP80 observation runner tests, and eight receipt-schema tests. UTF-8/LF and diff checks passed. Existing receipts were preserved.
 
 Decision. Investigate storage qualification and the reason attribution path. The two responses met the diagnostic acceptance criterion. Dataset readiness, ingestion, browser integration and public operation remain unqualified. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Azure storage guard compatibility C0-C4
+
+Recorded 2026-11-28T23:49:40Z against PR baseline `6398961f3bd358d8dbfe9e8fdb5a1b0749cf0eea`. Earlier Azure liveness and rollback evidence is historical. No Azure calls, live startup-log queries, credential operations, registry publication, deployment or real-data import occurred.
+
+### C0 PASS - guard and invariant matrix
+
+| Boundary and input | Protected invariant and failure classification | Evidence |
+| --- | --- | --- |
+| Transport, lab identity and Linux UID | Explicit HTTPS/platform binding and all four UID fields 1654. Bad transport or service identity remains fatal before the listener can serve. | Transport, UID and listener controls. The earlier live authenticated responses imply platform transport and fallback UID revalidation passed for that responding Worker. |
+| Host options and normalized private path | Exact ephemeral opt-in, App Service storage disabled, expected root mount and fixed private directory. `HostOptions` or `PrivatePath`. | Synthetic settings and actual Linux option/path negatives. |
+| Kernel evidence | Bounded mountinfo rows, parseable records and required UID evidence. `KernelEvidence` for malformed/bounded mount evidence; UID failure remains fatal. | Malformed and missing rows and wrong UID controls. |
+| Propagation and mount coverage | `MountPropagation` for any shared/master marker; `NestedPrivateMount` for descendants; `RootMountIdentity` for competing or unsupported coverage. Prevent a propagating or substituted mount from reaching private state. | Synthetic disjoint and private-path propagation, duplicate and conflicting roots; real Linux nested and tmpfs controls. |
+| Root writability | Root `/` and major device 0 on a writable overlay. `RootMountIdentity` or `RootMountReadOnly`. | Synthetic overlay identity controls and Linux read-only rejection. |
+| Private directory | No symlink ancestors or entries, exact 0700 mode, bounded scratch write/delete check. `PrivateDirectory`. | Linux broad/no-access mode controls and existing Linux-aware symlink tests. |
+| SQLite open and state validation | Exclusive local writer, approved file names and mode, WAL/witness/transform validity. `StateOpen` or `StateValidation`; a qualified missing database returns `DATASET_NOT_READY`. | Linux fake corrupt-file, qualified-empty and ready fixtures; .NET initializer, tampering and writer guards. |
+
+The current bootstrap starts the API before any provider composition in serve mode. The tracked Dockerfile pins the ASP.NET base, UID/GID 1654 and TCP 52731. The [WP09 engineering contract](RELEASE_1.15_WP01_ENGINEERING_CONTRACT.md#wp09-narrow-exception-non-durable-existing-f1-staging-research) requires a private writable root overlay with no shared/master propagation and provides no explicit acceptance rule for unrelated propagated mounts. It also states the mount topology and deployment limits. No local platform contract specifies the actual parallel app's mount table. A parser match is not Azure attestation.
+
+### C1 BLOCKED - false rejection unproven
+
+| Candidate layout | Expected under current contract | Observed |
+| --- | --- | --- |
+| Writable private overlay with a disjoint unshared tmpfs | Qualify the private root | Real Linux returned `503 DATASET_NOT_READY` for both instruments with no rejection marker. |
+| Writable root plus disjoint synthetic `shared` or `master` row | Current guard rejects; an exception requires demonstrated topology/isolation and contract support | Synthetic guard returned `MountPropagation` for both. Actual Azure propagation is unknown. |
+| Synthetic private-path ancestor with `master` or descendant with `shared` | Reject | `MountPropagation`. Added two test controls. |
+| Actual nested tmpfs or tmpfs covering the private path | Reject | `NestedPrivateMount` or `RootMountIdentity`. |
+| Ambiguous root, malformed mount evidence, read-only overlay, wrong UID, or unusable directory/state | Reject or exit at mandatory identity stage | Synthetic parser rejects malformed/ambiguous rows; Linux read-only, directory mode, corrupt file and UID controls reject at their expected stage. |
+
+The namespace-wide propagation rule is the first hypothesis to distinguish, followed by root coverage/writability, private directory and existing state. The current data do not show a contract-compliant false rejection. The real Linux disjoint control had no shared/master propagation. No privileged mount manipulation or claim about a simulated Azure topology was made.
+
+### C2 BLOCKED and C3 baseline verification
+
+C2 was not run because C1 failed to establish a safe correction. C3 candidate qualification is blocked for the same reason. Production source, guard policy, fixed error reasons and API schema were preserved. The exact existing baseline was used for local runtime controls without building another image.
+
+| Focused check | Passed | Exit |
+| --- | ---: | ---: |
+| .NET Windows guard, endpoint and initializer, initial baseline | 132 | 0 |
+| .NET rerun including two new synthetic propagation controls | 134 | 0 |
+| Python snapshot client | 35 | 0 |
+| Python chart in existing project virtual environment | 56 | 0 |
+| Python diagnostics | 127 | 0 |
+| Owned Linux/amd64 baseline matrix | 15 | 0 |
+| Receipt schema | 8 | 0 |
+
+```powershell
+dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStateInitializationTests' --verbosity quiet
+python -B -m unittest discover -s python/presentation -p 'test_research_snapshot_client.py' -q
+& $projectVenvPython -B -m unittest discover -s python/presentation -p 'test_research_chart.py' -q
+python -B -m unittest discover -s eng/azure-cli/r1.15-qualification -p 'test_wp80_diagnostic_error.py' -q
+python -B qualify_compatibility_baseline.py afa7a55433284e7367a3466a4e0caceda226da91 aiq-r115-storage-reasons:api-afa7a5543328
+python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q
+```
+
+The .NET runner reported zero skips, although the Linux-only test body is OS-gated on Windows. Existing .NET analyzer and Streamlit bare-mode warnings were nonfatal. Linux cases covered literal health 200 for serving fixtures, 401 for missing and wrong keys, strict 503 outcomes, and malformed-request 400, 422 and 413. Two ready synthetic fixtures returned strict, correlated 200 responses for BTC/USD and ETH/USD. The mixed fixture had 1,000 rows per instrument, numeric BTC volume, null ETH volume, and C# SMA(20) with warmup preserved. Live state validation was outside this local matrix. The local post-open validation negative was exercised by the .NET endpoint suite.
+
+The cached baseline image index `sha256:abc8ad849403249aeb69f18e9878a9147312afaaf4a04fbe206422a1fb603f40` matched the retained local Linux/amd64 image, with prior qualification for child `sha256:22a1527f100a9806e29ae4f0f7f28808887b3f506410d9a970ee01823a93594b`, config `sha256:a113f0d9319d4f974000ff5a3a4fccd89b618b0895acafc51cdd43552d4cea66`, source `afa7a55433284e7367a3466a4e0caceda226da91`, and source tree `b03c6c7c667970a2f4c1610d1408d1a75547f3bf`. This run performed no new image build. Owned containers were removed and independently checked. The retained synthetic driver SHA-256 is `3c01243697e96ec11627145c561acbc93b1e42ac5df2af6ffa47b0c8445f9865`.
+
+### C4 PASS - evidence and next decision
+
+Preserved historical receipts including D0-D4. Updated two synthetic negative test cases, the receipt gate allowlist, and both evidence files. UTF-8/LF/no BOM, receipt tests and diff checks passed.
+
+Next proposed scope for separate approval. On the existing authenticated `503 STORAGE_UNAVAILABLE` response only, project one ASCII allowlisted reason from the startup capture in a bounded header. Preserve the response body and emit the header only after existing authentication and request validation. Qualify strict allowlist, unauthenticated non-disclosure and existing client compatibility locally. No raw details, new endpoint, new scratch probe or historical log collection.
+
+C0 PASS, C1 BLOCKED, C2 BLOCKED, C3 BLOCKED for a new candidate with baseline regression PASS, C4 PASS. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.

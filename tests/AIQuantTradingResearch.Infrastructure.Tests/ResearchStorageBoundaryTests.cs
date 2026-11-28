@@ -139,6 +139,8 @@ public sealed class ResearchStorageBoundaryTests
     [Theory]
     [InlineData("2 1 0:2 / /unrelated rw shared:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
     [InlineData("2 1 0:2 / /unrelated rw master:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
+    [InlineData("2 1 0:2 / /tmp rw master:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
+    [InlineData("2 1 0:2 / /tmp/aiq-research/nested rw shared:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
     [InlineData("2 1 0:2 / /tmp/aiq-research/research.sqlite rw - tmpfs none rw", ResearchStorageBoundary.Rejection.NestedPrivateMount)]
     [InlineData("2 1 0:2 / /tmp rw - tmpfs none rw", ResearchStorageBoundary.Rejection.RootMountIdentity)]
     [InlineData("1 0 0:1 / / rw - overlay overlay rw", ResearchStorageBoundary.Rejection.RootMountIdentity)]
