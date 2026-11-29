@@ -1820,3 +1820,49 @@ Operation count excluding token acquisition. Ten management reads including one 
 Offline verification passed eleven strict v2 receiver checks, seven temporary orchestration checks and eight receipt-schema tests. UTF-8/LF and diff checks passed.
 
 Decision. A disjoint first row is evidence for narrowing the next investigation. Before considering a guard change, separately qualify a finite aggregate over all propagation rows in the already bounded mount table. Distinguish private-path-related markers, disjoint-only markers and unverified evidence without emitting paths or raw records. Review the storage contract before changing any allowlist. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Whole-table propagation diagnostic v3 local qualification
+
+PASS locally. On the existing `MountPropagation` rejection, the Worker summarizes the already read mount table once. The scan is limited to a bounded materialized table of at most 4,096 rows with the existing line-length cap. It does not reread procfs, enumerate an unbounded source again, or alter the first guard rejection. Diagnostic v3 adds a fixed `aggregate` inside `storage.propagation`. Diagnostic v1, v2 and ordinary snapshot responses retain their prior shapes. Authentication, strict request and response parsing, build and challenge correlation, the 1 KiB cap and no-store remain in effect.
+
+| Aggregate | Interpretation |
+| --- | --- |
+| `PrivatePathRelated` | Valid bounded lexical evidence contains a shared/master marker on the root, private path, an ancestor or a descendant. |
+| `DisjointOnly` | The scan completed with usable bounded evidence and every shared/master marker identified was lexically disjoint. |
+| `Unverified` | Evidence could not support either result, including ambiguous paths, malformed or duplicate markers, duplicate mount IDs, absent or ambiguous root, or incomplete/non-materialized input. |
+
+The aggregate reports only lexical path relationships. It does not establish mount graph isolation, exclude a separate later storage rejection, or authorize a guard change. No paths, raw rows, group IDs, or mount IDs are emitted. Non-propagation outcomes keep a null propagation field in v2 and v3.
+
+| Focused check | Passed | Exit |
+| --- | ---: | ---: |
+| .NET storage, endpoint and initializer | 156 | 0 |
+| Python snapshot client | 36 | 0 |
+| Python chart | 56 | 0 |
+| Receipt schema | 8 | 0 |
+| Owned Linux/amd64 candidate | 15 | 0 |
+| Owned Linux/amd64 previous image | 1 | 0 |
+
+```powershell
+dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStateInitializationTests' --logger 'console;verbosity=detailed'
+python -B -m unittest discover -s python/presentation -p 'test_research_snapshot_client.py' -q
+& $projectVenvPython -B -m unittest discover -s python/presentation -p 'test_research_chart.py' -q
+python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q
+python -B qualify_propagation_aggregate.py 9e694aba5a289e79f887f5b391287ddf903f430d aiq-r115-propagation-aggregate:api-9e694aba5a28 5c7041c3-4ba2-4ceb-93e5-dd9c8ab575b0 candidate
+python -B qualify_propagation_aggregate.py 32aa1963cd007f9efcfd3a106bad4fa24e1cf6a5 aiq-r115-propagation:api-32aa1963cd00 e515c1c8-3f3a-4e8f-85cc-9a7254aeb3c5 legacy
+```
+
+Ten new synthetic guard fixtures covered disjoint-only, a later private ancestor or descendant, prefix collision, ambiguous path, malformed later evidence, duplicate mount ID/root, and avoiding re-enumeration. In every fixture the original first rejection remained `MountPropagation`. The Linux matrix verified exact auth, challenge, Worker tuple and v1/v2/v3 shapes for healthy, empty, ready and other rejected cases. The earlier image accepts v1/v2 and returns its generic 400 for v3. Non-null aggregates were exercised through the actual guard callback with synthetic mountinfo. No privileged setup created a live propagating mount. The aggregate has not been observed in Azure. Existing .NET analyzer and Streamlit warnings were nonfatal.
+
+| Artifact | Identity |
+| --- | --- |
+| Source and tree | `9e694aba5a289e79f887f5b391287ddf903f430d`, `c31c80526b60013f026a71011ce528a1374f8610` |
+| Worker module ID | `5c7041c3-4ba2-4ceb-93e5-dd9c8ab575b0` |
+| Worker DLL SHA-256 | `sha256:feaa31dd6b0c7c1b7c0f068e60c27ea8909b58e9dc46b61f5c0030febed01b10` |
+| Context manifest | `sha256:51bc2da82d10d3cc7d5490dad6d32e64f18fcb99b034eb7457a5ff853316f8db` |
+| OCI index | `sha256:09d042c178508b5c89abfc2baa9283c6d59698f3e59c0abec7cc42b372b5b19e` |
+| Linux/amd64 child | `sha256:21fedcba9f9e859ad73bf42b5e7752d5b184ac44f568e25fcf29bff915823bf3` |
+| Config | `sha256:6f1dbc13d96f7dd37406dea606dd328377de02d58e6cbecd1ca08f978b189d7d` |
+
+The tracked Dockerfile/bootstrap build used the cached pinned base with no restore, pull or network-enabled build instructions. Local OCI verification checked artifact digest bytes, application layer and exact packaged Worker. Owned containers, context and archive were removed. The candidate and synthetic runner were retained locally. Runner SHA-256 is `d565682b7ce68efff8fa159e4ea2854c5bcb4d0f4d5796b46526edf29b26834e`.
+
+Decision. Seek separate approval for exact-image publication before a bounded rollback-protected parallel-lab test. Preserve the guard and do not infer a supported Azure layout from synthetic examples. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
