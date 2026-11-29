@@ -1,5 +1,8 @@
 # Release 1.15 — Historical Crypto Chart and Research Interface
 
+> **Architecture transition (effective upon merge):** Forward-looking continuous Azure ingestion, mandatory writable SQLite, fixed retention and coupled runtime requirements are superseded by independent daily research and read-only presentation. Existing writable guards and historical evidence remain intact; SQLite feasibility is bounded with CSV fallback. See [unified architecture](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/governance/QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md) and [implementation roadmap](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/roadmap/QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md). No deployment or other PR merge is authorized.
+
+
 **Status:** PROPOSED — owner review required; not effective or implementation-authorizing until separately approved through applicable governance.
 **Scope:** Architecture and release-acceptance proposal only.
 **Repository path:** `docs/governance/HISTORICAL_CRYPTO_CHART_AND_RESEARCH_INTERFACE.md`
