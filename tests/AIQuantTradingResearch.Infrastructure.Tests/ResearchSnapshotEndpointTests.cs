@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Security;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -20,12 +21,15 @@ namespace AIQuantTradingResearch.Infrastructure.Tests;
 public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutputHelper evidence)
 {
     [Theory]
-    [InlineData("CONFIGURATION")]
-    [InlineData("TRANSPORT")]
-    [InlineData("TLS")]
-    [InlineData("STORAGE")]
-    [InlineData("LISTENER")]
-    public async Task StartupFailureReportsOnlyFixedStage(string stage)
+    [InlineData("CONFIGURATION", null)]
+    [InlineData("TRANSPORT", null)]
+    [InlineData("TLS", null)]
+    [InlineData("STORAGE", null)]
+    [InlineData("LISTENER", null)]
+    [InlineData("LISTENER", "0")]
+    [InlineData("LISTENER", "65536")]
+    [InlineData("LISTENER", "+52731")]
+    public async Task StartupFailureReportsOnlyFixedStage(string stage, string? invalidLocalPort)
     {
         using var directory = new ResearchTestDirectory();
         var certificateFile = Path.Combine(Path.GetTempPath(), "aiq-startup-fake-" + Guid.NewGuid().ToString("N") + ".pfx");
@@ -49,11 +53,16 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
                 using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(5));
                 await File.WriteAllBytesAsync(certificateFile, certificate.Export(X509ContentType.Pfx));
                 if (stage == "STORAGE") settings["AIQ_RESEARCH_PRIVATE_DIRECTORY"] = sensitive; // Relative path rejected before store access.
+                else if (invalidLocalPort is not null) settings["AIQ_RESEARCH_LOCAL_PORT"] = invalidLocalPort;
                 else settings["AIQ_RESEARCH_BIND_ADDRESS"] = sensitive; // Rejected before listener creation.
             }
             using var diagnostics = new StringWriter();
             Assert.Equal(1, await ResearchSnapshotEndpoint.RunAsync(name => settings.GetValueOrDefault(name), diagnostics));
-            Assert.Equal("Research snapshot service unavailable. stage=" + stage + Environment.NewLine, diagnostics.ToString());
+            string[] stages = ["CONFIGURATION", "TRANSPORT", "TLS", "STORAGE", "LISTENER"];
+            var expected = stages.Take(Array.IndexOf(stages, stage) + 1)
+                .Select(value => "Research snapshot startup. stage=" + value)
+                .Append("Research snapshot service unavailable. stage=" + stage);
+            Assert.Equal(string.Join(Environment.NewLine, expected) + Environment.NewLine, diagnostics.ToString());
             Assert.DoesNotContain(sensitive, diagnostics.ToString());
             Assert.DoesNotContain(directory.Path, diagnostics.ToString());
             Assert.DoesNotContain(certificateFile, diagnostics.ToString());
@@ -67,7 +76,84 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
     {
         using var diagnostics = new StringWriter();
         Assert.Equal(1, await ResearchSnapshotEndpoint.RunAsync(_ => throw new InvalidOperationException("fake-private-path fake-secret"), diagnostics));
-        Assert.Equal("Research snapshot service unavailable. stage=CONFIGURATION" + Environment.NewLine, diagnostics.ToString());
+        Assert.Equal("Research snapshot startup. stage=CONFIGURATION" + Environment.NewLine +
+            "Research snapshot service unavailable. stage=CONFIGURATION" + Environment.NewLine, diagnostics.ToString());
+    }
+
+    [Theory]
+    [InlineData(ResearchSnapshotJson.DiagnosticSchema)]
+    [InlineData(ResearchSnapshotJson.PropagationDiagnosticSchema)]
+    [InlineData(ResearchSnapshotJson.PropagationAggregateDiagnosticSchema)]
+    public async Task OptInDiagnosticCorrelatesTheExecutingWorkerWithoutChangingNormalSnapshots(string schema)
+    {
+        using var cert = Certificate();
+        await using var app = ResearchSnapshotEndpoint.Create(null, Key, cert);
+        await app.StartAsync();
+        using var client = Client(app.Urls.Single(), cert);
+        const string challenge = "36d8b432f8be4e51a3944d9a34bba2e8";
+        StringContent Diagnostic(string challenge) => new(JsonSerializer.Serialize(new
+        {
+            schemaVersion = schema, instrument = "ETH/USD", requestEpoch = "37", challenge
+        }), Encoding.UTF8, "application/json");
+
+        using var denied = await client.PostAsync("/v1/research/snapshot", Diagnostic(challenge));
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        var denial = await denied.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(challenge, denial);
+        Assert.DoesNotContain("moduleVersionId", denial);
+
+        client.DefaultRequestHeaders.Add("X-API-Key", Key);
+        using var malformed = await client.PostAsync("/v1/research/snapshot", Diagnostic(challenge.ToUpperInvariant()));
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        Assert.DoesNotContain("moduleVersionId", await malformed.Content.ReadAsStringAsync());
+
+        using var response = await client.PostAsync("/v1/research/snapshot", Diagnostic(challenge));
+        var assembly = typeof(ResearchSnapshotEndpoint).Assembly;
+        var revision = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            .Split('+').LastOrDefault();
+        if (revision is not { Length: 40 } || !revision.All(char.IsAsciiHexDigitLower))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.DoesNotContain("moduleVersionId", await response.Content.ReadAsStringAsync());
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var payload = await response.Content.ReadAsByteArrayAsync();
+            Assert.InRange(payload.Length, 1, 1024);
+            using var doc = ResearchSnapshotJson.Parse(payload);
+            var body = doc.RootElement;
+            ResearchSnapshotJson.Exact(body, "schemaVersion", "type", "instrument", "requestEpoch", "challenge", "build", "storage");
+            Assert.Equal(schema, body.GetProperty("schemaVersion").GetString());
+            Assert.Equal("startupDiagnostic", body.GetProperty("type").GetString());
+            Assert.Equal("ETH/USD", body.GetProperty("instrument").GetString());
+            Assert.Equal("37", body.GetProperty("requestEpoch").GetString());
+            Assert.Equal(challenge, body.GetProperty("challenge").GetString());
+            var build = body.GetProperty("build");
+            ResearchSnapshotJson.Exact(build, "revision", "moduleVersionId");
+            Assert.Equal(revision, build.GetProperty("revision").GetString());
+            var moduleId = assembly.ManifestModule.ModuleVersionId.ToString("D");
+            Assert.Equal(moduleId, build.GetProperty("moduleVersionId").GetString());
+            var storage = body.GetProperty("storage");
+            if (schema is ResearchSnapshotJson.PropagationDiagnosticSchema or ResearchSnapshotJson.PropagationAggregateDiagnosticSchema)
+            {
+                ResearchSnapshotJson.Exact(storage, "outcome", "reason", "propagation");
+                Assert.Equal(JsonValueKind.Null, storage.GetProperty("propagation").ValueKind);
+            }
+            else ResearchSnapshotJson.Exact(storage, "outcome", "reason");
+            Assert.Equal("NOT_OBSERVED", storage.GetProperty("outcome").GetString());
+            Assert.Equal(JsonValueKind.Null, storage.GetProperty("reason").ValueKind);
+            await using var artifact = File.OpenRead(assembly.Location);
+            var digest = Convert.ToHexStringLower(await SHA256.HashDataAsync(artifact));
+            evidence.WriteLine($"QUALIFIED_WORKER_BUILD {revision} {moduleId} {digest}");
+        }
+
+        using var ordinary = await client.PostAsync("/v1/research/snapshot", Body("ETH/USD", "38"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ordinary.StatusCode);
+        using var normal = JsonDocument.Parse(await ordinary.Content.ReadAsByteArrayAsync());
+        ResearchSnapshotJson.Exact(normal.RootElement, "schemaVersion", "type", "instrument", "requestEpoch", "observedAt", "error");
+        Assert.Equal("DATASET_NOT_READY", normal.RootElement.GetProperty("error").GetProperty("code").GetString());
     }
 
     private const string Key = "offline-test-service-key-12345678";
@@ -113,9 +199,12 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
     private static Dictionary<string, string?> PlatformSettings() => new()
     {
         ["AIQ_RESEARCH_TRANSPORT"] = "azure-app-service-http",
+        ["AIQ_RESEARCH_STORAGE_SCOPE"] = "azure-f1-staging-ephemeral",
+        ["AIQ_RESEARCH_ALLOW_NON_DURABLE_STAGING"] = "1",
         ["WEBSITE_SITE_NAME"] = "aiqr115researchstagingwus27f5eabb5",
         ["WEBSITE_HOSTNAME"] = "aiqr115researchstagingwus27f5eabb5.azurewebsites.net",
         ["WEBSITE_INSTANCE_ID"] = "offline-instance",
+        ["WEBSITE_ROLE_INSTANCE_ID"] = "0",
         ["AIQ_RESEARCH_PLATFORM_HTTPS_ONLY"] = "1", ["AIQ_RESEARCH_BIND_ADDRESS"] = "0.0.0.0"
     };
     [Theory]
@@ -143,8 +232,17 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
         await app.StartAsync();
         using var client = Client(app.Urls.Single(), cert);
         Assert.Equal("Alive", await client.GetStringAsync("/health"));
-        using var denied = await client.PostAsync("/v1/research/snapshot", Body(instrument));
-        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        foreach (var invalidKey in new string?[] { null, "fake-incorrect-service-key" })
+        {
+            if (invalidKey is not null) client.DefaultRequestHeaders.Add("X-API-Key", invalidKey);
+            using var denied = await client.PostAsync("/v1/research/snapshot", Body(instrument));
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            using var denial = JsonDocument.Parse(await denied.Content.ReadAsByteArrayAsync());
+            Assert.Equal("UNAUTHORIZED", denial.RootElement.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, denial.RootElement.GetProperty("instrument").ValueKind);
+            Assert.Equal(JsonValueKind.Null, denial.RootElement.GetProperty("requestEpoch").ValueKind);
+        }
+        client.DefaultRequestHeaders.Remove("X-API-Key");
         client.DefaultRequestHeaders.Add("X-API-Key", Key);
         using var missing = await client.PostAsync("/v1/research/snapshot", Body(instrument));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, missing.StatusCode);
@@ -188,14 +286,24 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
 
     [Theory]
     [InlineData("AIQ_RESEARCH_TRANSPORT", "http")]
+    [InlineData("AIQ_RESEARCH_STORAGE_SCOPE", "local-qualification")]
+    [InlineData("AIQ_RESEARCH_ALLOW_NON_DURABLE_STAGING", "0")]
     [InlineData("WEBSITE_SITE_NAME", "other")]
     [InlineData("WEBSITE_HOSTNAME", "other.azurewebsites.net")]
     [InlineData("WEBSITE_INSTANCE_ID", "")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", null)]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "1")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "opaque-platform-id")]
     [InlineData("AIQ_RESEARCH_PLATFORM_HTTPS_ONLY", "0")]
     [InlineData("AIQ_RESEARCH_BIND_ADDRESS", "127.0.0.1")]
-    public void PlatformBackendRejectsUnknownOrIncompleteConfiguration(string name, string value)
+    public void PlatformBackendRejectsUnknownOrIncompleteConfiguration(string name, string? value)
     {
-        var settings = PlatformSettings(); settings[name] = value;
+        var settings = PlatformSettings();
+        if (value is null)
+            settings.Remove(name);
+        else
+            settings[name] = value;
         Assert.Throws<ArgumentException>(() => ResearchSnapshotTransport.FromSettings(k => settings.GetValueOrDefault(k)));
     }
     [Fact] public void DefaultTransportRequiresPrivateCertificateAndNeverEnablesHttpImplicitly()
@@ -204,6 +312,27 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
         using var dir = new ResearchTestDirectory(); using var store = dir.Open();
         Assert.Throws<ArgumentException>(() => ResearchSnapshotEndpoint.Create(new(store), Key, null));
     }
+    [Theory]
+    [InlineData("aiqr115researchstagingwus27f5eabb5", "aiqr115researchstagingwus27f5eabb5.azurewebsites.net", true)]
+    [InlineData("aiqr115-parallel-lab-wus2-7f5eabb5", "aiqr115-parallel-lab-wus2-7f5eabb5.azurewebsites.net", false)]
+    [InlineData("aiqr115researchstagingwus27f5eabb5", "aiqr115-parallel-lab-wus2-7f5eabb5.azurewebsites.net", false)]
+    [InlineData("aiqr115-parallel-lab-wus2-7f5eabb5", "aiqr115researchstagingwus27f5eabb5.azurewebsites.net", false)]
+    [InlineData("another-authorized-lab", "another-authorized-lab.azurewebsites.net", false)]
+    [InlineData("bad.name", "bad.name.azurewebsites.net", false)]
+    [InlineData("-invalid", "-invalid.azurewebsites.net", false)]
+    [InlineData("another-authorized-lab", "another-authorized-lab.azurewebsites.net.example.test", false)]
+    public void PlatformTransportRequiresExactStagingSiteAndHostname(string siteName, string hostname, bool accepted)
+    {
+        var settings = PlatformSettings();
+        settings["WEBSITE_SITE_NAME"] = siteName;
+        settings["WEBSITE_HOSTNAME"] = hostname;
+
+        if (accepted)
+            Assert.True(ResearchSnapshotTransport.FromSettings(k => settings.GetValueOrDefault(k)).PlatformHttp);
+        else
+            Assert.Throws<ArgumentException>(() => ResearchSnapshotTransport.FromSettings(k => settings.GetValueOrDefault(k)));
+    }
+
     [Fact] public async Task ExplicitPlatformBackendPreservesAuthenticationRoutingAndBodyBounds()
     {
         var settings = PlatformSettings(); var mode = ResearchSnapshotTransport.FromSettings(k => settings.GetValueOrDefault(k));
@@ -343,15 +472,15 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
         if (string.IsNullOrEmpty(python)) return;
         using var dir = new ResearchTestDirectory();
         using var store = new SqliteResearchStateStore(dir.Path, true);
-        Seed(store); Provision(store);
+        SeedBrowserStore(store);
         using var cert = Certificate();
         using var alternateDirectory = new ResearchTestDirectory();
         using var alternate = new SqliteResearchStateStore(alternateDirectory.Path, true);
-        Seed(alternate); Provision(alternate);
+        SeedBrowserStore(alternate);
         foreach (var instrument in Enum.GetValues<ResearchInstrument>())
         {
             var state = alternate.Read(instrument);
-            alternate.Commit(new(instrument, Now, TimeSpan.Zero), new([ResearchTestDirectory.Candle(400, instrument, close: 104)]), state.Generation, state.Version);
+            alternate.Commit(new(instrument, Now, TimeSpan.Zero), new([BrowserCandle(400, instrument, close: 104)]), state.Generation, state.Version);
         }
         var reader = new BrowserReader(store);
         var clock = new Clock();
@@ -394,7 +523,7 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
                             foreach (var instrument in Enum.GetValues<ResearchInstrument>())
                             {
                                 var state = store.Read(instrument);
-                                var candle = ResearchTestDirectory.Candle(action == "gap" ? 405 : 400, instrument, close: action == "gap" ? 100 : 101);
+                                var candle = BrowserCandle(action == "gap" ? 405 : 400, instrument, close: action == "gap" ? 100 : 101);
                                 store.Commit(new(instrument, clock.Now, TimeSpan.Zero), new([candle]), state.Generation, state.Version);
                             }
                         }
@@ -436,6 +565,24 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
         evidence.WriteLine(await stdout);
         Assert.True(process.ExitCode == 0, await stderr);
     }
+    private static void SeedBrowserStore(SqliteResearchStateStore store)
+    {
+        foreach (var instrument in Enum.GetValues<ResearchInstrument>())
+        {
+            var state = store.Read(instrument);
+            var candles = Enumerable.Range(0, 401).Select(i => BrowserCandle(i, instrument));
+            store.Commit(new(instrument, Now, TimeSpan.Zero), new(candles), state.Generation, state.Version);
+        }
+        Provision(store);
+    }
+
+    private static CompletedResearchCandle BrowserCandle(int minute, ResearchInstrument instrument, decimal close = 100)
+    {
+        var candle = ResearchTestDirectory.Candle(minute, instrument, close);
+        return instrument == ResearchInstrument.BtcUsd ? candle : new(instrument, candle.OpenTimeUtc,
+            candle.Open, candle.High, candle.Low, candle.Close, volume: null);
+    }
+
     private static string FindRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

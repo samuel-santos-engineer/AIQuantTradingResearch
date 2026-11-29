@@ -12,6 +12,7 @@ public sealed class ResearchStorageBoundaryTests
     [InlineData("WEBSITE_INSTANCE_ID", "instance-b")]
     [InlineData("WEBSITE_HOSTNAME", "site.azurewebsites.net")]
     [InlineData("WEBSITE_ROLE_INSTANCE_ID", "0")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "opaque-platform-id")]
     [InlineData("WEBSITE_SITE_NAME", "")]
     [InlineData("AIQ_RESEARCH_TRANSPORT", "azure-app-service-http")]
     [InlineData("AIQ_RESEARCH_STORAGE_SCOPE", "durable")]
@@ -59,22 +60,37 @@ public sealed class ResearchStorageBoundaryTests
         ["WEBSITES_ENABLE_APP_SERVICE_STORAGE"] = "false",
         ["AIQ_RESEARCH_EXPECTED_MOUNT_PATH"] = "/"
     };
-    [Fact] public void OnlyCompleteExplicitStagingIdentitySelectsEphemeralMode()
+    [Fact]
+    public void OnlyCompleteExplicitStagingIdentitySelectsEphemeralMode()
     {
         var settings = Staging();
         Assert.True(ResearchStorageBoundary.ValidateHost(k => settings.GetValueOrDefault(k)));
+
         foreach (var name in settings.Keys)
         {
-            var incomplete = Staging(); incomplete.Remove(name);
+            var incomplete = new Dictionary<string, string?>(settings);
+            incomplete.Remove(name);
             Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateHost(k => incomplete.GetValueOrDefault(k)));
         }
+    }
+    [Theory]
+    [InlineData("aiqr115-parallel-lab-wus2-7f5eabb5")]
+    [InlineData("another-authorized-lab")]
+    public void ConsistentMetadataForAnotherSiteCannotSelectEphemeralMode(string siteName)
+    {
+        var settings = Staging();
+        settings["WEBSITE_SITE_NAME"] = siteName;
+        settings["WEBSITE_HOSTNAME"] = siteName + ".azurewebsites.net";
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateHost(k => settings.GetValueOrDefault(k)));
     }
     [Theory]
     [InlineData("WEBSITE_SITE_NAME", "production")]
     [InlineData("WEBSITE_SITE_NAME", "aiqr112wp05wus27f5eabb5")]
     [InlineData("WEBSITE_HOSTNAME", "production.azurewebsites.net")]
     [InlineData("WEBSITE_INSTANCE_ID", " ")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "")]
     [InlineData("WEBSITE_ROLE_INSTANCE_ID", "1")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "opaque-platform-id")]
     [InlineData("AIQ_RESEARCH_STORAGE_SCOPE", "local-qualification")]
     [InlineData("AIQ_RESEARCH_ALLOW_NON_DURABLE_STAGING", "true")]
     [InlineData("WEBSITES_ENABLE_APP_SERVICE_STORAGE", "true")]
@@ -113,6 +129,100 @@ public sealed class ResearchStorageBoundaryTests
     [InlineData("bad")]
     public void StagingRejectsUnverifiableRootEvidence(string line) => Assert.Throws<ResearchUnavailableException>(() =>
         ResearchStorageBoundary.ValidateLinux(ResearchStorageBoundary.StagingDirectory, [line], Uid, "/", true));
+    [Theory]
+    [InlineData("2 1 0:2 / /unrelated rw shared:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
+    [InlineData("2 1 0:2 / /unrelated rw master:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
+    [InlineData("2 1 0:2 / /tmp rw master:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
+    [InlineData("2 1 0:2 / /tmp/aiq-research/nested rw shared:7 - tmpfs none rw", ResearchStorageBoundary.Rejection.MountPropagation)]
+    [InlineData("2 1 0:2 / /tmp/aiq-research/research.sqlite rw - tmpfs none rw", ResearchStorageBoundary.Rejection.NestedPrivateMount)]
+    [InlineData("2 1 0:2 / /tmp rw - tmpfs none rw", ResearchStorageBoundary.Rejection.RootMountIdentity)]
+    [InlineData("1 0 0:1 / / rw - overlay overlay rw", ResearchStorageBoundary.Rejection.RootMountIdentity)]
+    [InlineData("fake-private-mount-row", ResearchStorageBoundary.Rejection.KernelEvidence)]
+    public void MountRejectionReportsOnlyTheFirstFixedCategory(string line, ResearchStorageBoundary.Rejection reason)
+    {
+        var reasons = new List<ResearchStorageBoundary.Rejection>();
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateLinux(
+            ResearchStorageBoundary.StagingDirectory, ["1 0 0:1 / / rw - overlay overlay rw", line], Uid, "/", true, reasons.Add));
+        Assert.Equal(reason, Assert.Single(reasons));
+
+        reasons.Clear();
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateLinux(
+            ResearchStorageBoundary.StagingDirectory, ["1 0 0:1 / / ro - overlay overlay rw"], Uid, "/", true, reasons.Add));
+        Assert.Equal(ResearchStorageBoundary.Rejection.RootMountReadOnly, Assert.Single(reasons));
+
+        reasons.Clear();
+        _ = ResearchStorageBoundary.ValidateLinux(ResearchStorageBoundary.StagingDirectory,
+            ["1 0 0:1 / / rw - overlay overlay rw"], Uid, "/", true, reasons.Add);
+        Assert.Empty(reasons);
+    }
+
+    [Theory]
+    [InlineData("/", "shared:7", ResearchStorageBoundary.PropagationKind.Shared, ResearchStorageBoundary.MountRelationship.Root)]
+    [InlineData("/tmp", "master:9", ResearchStorageBoundary.PropagationKind.Master, ResearchStorageBoundary.MountRelationship.Ancestor)]
+    [InlineData("/tmp/aiq-research", "shared:7 master:9", ResearchStorageBoundary.PropagationKind.SharedAndMaster, ResearchStorageBoundary.MountRelationship.PrivatePath)]
+    [InlineData("/tmp/aiq-research/nested", "shared:7", ResearchStorageBoundary.PropagationKind.Shared, ResearchStorageBoundary.MountRelationship.Descendant)]
+    [InlineData("/tmp/aiq-research-other", "shared:7", ResearchStorageBoundary.PropagationKind.Shared, ResearchStorageBoundary.MountRelationship.Disjoint)]
+    [InlineData("/unrelated", "master:0", ResearchStorageBoundary.PropagationKind.Unverified, ResearchStorageBoundary.MountRelationship.Disjoint)]
+    [InlineData("/unrelated", "shared:7 shared:8", ResearchStorageBoundary.PropagationKind.Unverified, ResearchStorageBoundary.MountRelationship.Disjoint)]
+    [InlineData("/tmp/../unrelated", "master:7", ResearchStorageBoundary.PropagationKind.Master, ResearchStorageBoundary.MountRelationship.Unverified)]
+    [InlineData("/tmp//unrelated", "master:7", ResearchStorageBoundary.PropagationKind.Master, ResearchStorageBoundary.MountRelationship.Unverified)]
+    public void MountPropagationReportsOnlyTheFirstRejectedRow(string mountPath, string propagation,
+        ResearchStorageBoundary.PropagationKind kind, ResearchStorageBoundary.MountRelationship relationship)
+    {
+        var reasons = new List<ResearchStorageBoundary.Rejection>();
+        var details = new List<ResearchStorageBoundary.PropagationObservation>();
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateLinux(
+            ResearchStorageBoundary.StagingDirectory,
+            ["1 0 0:1 / / rw - overlay overlay rw", $"2 1 0:2 / {mountPath} rw {propagation} - tmpfs none rw",
+                "3 1 0:3 / /tmp/aiq-research/second rw master:5 - tmpfs none rw"],
+            Uid, "/", true, reasons.Add, details.Add));
+        Assert.Equal(ResearchStorageBoundary.Rejection.MountPropagation, Assert.Single(reasons));
+        var observed = Assert.Single(details);
+        Assert.Equal(kind, observed.Kind);
+        Assert.Equal(relationship, observed.Relationship);
+    }
+
+    [Theory]
+    [InlineData("3 1 0:3 / /another rw shared:5 - tmpfs none rw", ResearchStorageBoundary.PropagationAggregate.DisjointOnly)]
+    [InlineData("3 1 0:3 / /tmp rw master:5 - tmpfs none rw", ResearchStorageBoundary.PropagationAggregate.PrivatePathRelated)]
+    [InlineData("3 1 0:3 / /tmp/aiq-research/child rw shared:5 - tmpfs none rw", ResearchStorageBoundary.PropagationAggregate.PrivatePathRelated)]
+    [InlineData("3 1 0:3 / /tmp/aiq-research-other rw master:5 - tmpfs none rw", ResearchStorageBoundary.PropagationAggregate.DisjointOnly)]
+    [InlineData("3 1 0:3 / /tmp//ambiguous rw master:5 - tmpfs none rw", ResearchStorageBoundary.PropagationAggregate.Unverified)]
+    [InlineData("3 1 0:3 / /other rw shared:0 - tmpfs none rw", ResearchStorageBoundary.PropagationAggregate.Unverified)]
+    [InlineData("2 1 0:3 / /other rw - tmpfs none rw", ResearchStorageBoundary.PropagationAggregate.Unverified)]
+    [InlineData("3 1 0:3 / / rw - overlay overlay rw", ResearchStorageBoundary.PropagationAggregate.Unverified)]
+    [InlineData("malformed later row", ResearchStorageBoundary.PropagationAggregate.Unverified)]
+    public void PropagationAggregateUsesAllBoundedRowsWithoutChangingFirstRejection(string later,
+        ResearchStorageBoundary.PropagationAggregate expected)
+    {
+        string[] rows = ["1 0 0:1 / / rw - overlay overlay rw",
+            "2 1 0:2 / /unrelated rw master:7 - tmpfs none rw", later];
+        var reasons = new List<ResearchStorageBoundary.Rejection>();
+        var details = new List<ResearchStorageBoundary.PropagationObservation>();
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateLinux(
+            ResearchStorageBoundary.StagingDirectory, rows, Uid, "/", true, reasons.Add, details.Add));
+        Assert.Equal(ResearchStorageBoundary.Rejection.MountPropagation, Assert.Single(reasons));
+        var detail = Assert.Single(details);
+        Assert.Equal(ResearchStorageBoundary.PropagationKind.Master, detail.Kind);
+        Assert.Equal(ResearchStorageBoundary.MountRelationship.Disjoint, detail.Relationship);
+        Assert.Equal(expected, detail.Aggregate);
+    }
+
+    [Fact]
+    public void PropagationAggregateDoesNotReenumerateAnUnboundedSource()
+    {
+        static IEnumerable<string> Rows()
+        {
+            yield return "1 0 0:1 / / rw - overlay overlay rw";
+            yield return "2 1 0:2 / /unrelated rw master:7 - tmpfs none rw";
+            throw new InvalidOperationException("The original guard must stop at the first rejected row.");
+        }
+        var details = new List<ResearchStorageBoundary.PropagationObservation>();
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateLinux(
+            ResearchStorageBoundary.StagingDirectory, Rows(), Uid, "/", true, reportPropagation: details.Add));
+        Assert.Equal(ResearchStorageBoundary.PropagationAggregate.Unverified, Assert.Single(details).Aggregate);
+    }
+
     [Fact] public void StagingRejectsMissingEvidenceWrongUidAndMountedDatabaseFile()
     {
         var root = new[] { "1 0 0:1 / / rw - overlay overlay rw" };
