@@ -1,7 +1,6 @@
 # Release 2.0 ? Proposed phases and literal path proposals
 
-> **Architecture transition (effective upon merge):** The frozen synthetic experiment and historical evidence remain intact as Stage A. Stage B uses shared historical data, offline OHLC-only ML predictions and Release 1.17 financial simulation. Separate Azure promotion is superseded by consolidated acceptance; local Linux qualification remains required. See [unified architecture](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/governance/QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md) and [implementation roadmap](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/roadmap/QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md). No deployment or other PR merge is authorized.
-
+> **Architecture transition (upon owner approval and merge):** The phases below govern the current synthetic-only milestone. Stage A local acceptance ends with #488 evidence and owner acceptance. The [Stage B roadmap](../../QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md#release-20) proposes consolidated Azure acceptance; #489 and milestone closeout remain pending explicit owner disposition.
 
 This planning PR adds only four new Markdown files in this folder. Nothing below authorizes implementation. No issue/dependency links or milestone metadata are created. Each phase needs explicit owner authority and approved literal paths; extra path/dependency requirements stop the phase.
 

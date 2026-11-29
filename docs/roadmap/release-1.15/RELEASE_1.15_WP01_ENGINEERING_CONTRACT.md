@@ -1,7 +1,6 @@
 # Release 1.15 WP01 - Engineering contract freeze proposal
 
-> **Architecture transition (effective upon merge):** Forward-looking continuous Azure ingestion, mandatory writable SQLite, fixed retention and coupled runtime requirements are superseded by independent daily research and read-only presentation. Existing writable guards and historical evidence remain intact; SQLite feasibility is bounded with CSV fallback. See [unified architecture](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/governance/QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md) and [implementation roadmap](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/roadmap/QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md). No deployment or other PR merge is authorized.
-
+> **Architecture transition (upon owner approval and merge):** The [unified architecture](../../governance/QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md) and [implementation roadmap](../QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md) define a proposed read-only recovery path within the effective two-image topology. The merged #480 guards and evidence, exact original-site WP09 exception and opt-in OHLC-only amendment continue to govern. The parallel-lab disjoint-mount proposal remains inactive.
 
 Status: OWNER REVIEW REQUIRED. This is a proposed implementation contract, not a new effective governance amendment or evidence of feasibility. Read with the [baseline reconciliation](RELEASE_1.15_WP01_BASELINE_RECONCILIATION.md) and controlling historical crypto architecture. No source changes are authorized by this document.
 
