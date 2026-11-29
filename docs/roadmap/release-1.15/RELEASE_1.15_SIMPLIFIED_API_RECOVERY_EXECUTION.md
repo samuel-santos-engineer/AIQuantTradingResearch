@@ -1781,3 +1781,19 @@ Nine synthetic mountinfo cases exercised the actual guard callback and still rej
 The Worker matched byte-for-byte across the test, publish context and verified local OCI layer. The build reused the tracked Dockerfile/bootstrap and cached pinned base, with no restore, pull or network-enabled build instruction. Owned qualification containers, build context and archive were removed. The local image and synthetic-only driver were retained. Driver SHA-256 is `1bd2991e4fc2f9da7636daac1c8a8df6d7bcf36700671bd6ef573cdb5234c201`.
 
 Decision. Separately approve exact-image publication. A later bounded lab experiment must match a fresh challenge and the exact Worker build before interpreting either fixed field, and must verify and restore the rollback image. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Mount propagation diagnostic v2 image publication
+
+PASS from 2026-11-29T03:41:50.604524Z through 2026-11-29T03:42:03.038520Z. Published exactly one tag, `ghcr.io/samuel-santos-engineer/aiquanttradingresearch:r115-propagation-api-32aa1963cd00`, from locally qualified source `32aa1963cd007f9efcfd3a106bad4fa24e1cf6a5`. No existing tag was found. Local image identity, Linux/amd64 platform, source revision, service user and listener port matched the qualification record before the push.
+
+| Verified registry artifact | Digest |
+| --- | --- |
+| OCI index bytes | `sha256:f9c56317efd21216b0db3c5424646747d07980abdfe4733d6b9eb6b6545a7f1b` |
+| Linux/amd64 child bytes | `sha256:74aa7a7f50497614082b73b9fee270eb97ce80094d441c4d1ac4d4dc4d7f1527` |
+| Config descriptor in the verified child | `sha256:f8ccf8495ada22b1a04b825025c50f812d889b4a5ad2b9b3c73ddadcc759c4c4` |
+
+The index and Linux manifest byte hashes matched the locally verified OCI archive. The child referenced the locally verified config descriptor. A separate config blob fetch was outside this check.
+
+A later temporary parallel-lab test requires separate approval for the exact candidate, fresh quota and rollback verification, and in-memory use of the existing dedicated key. Accept the two finite v2 propagation fields only after validating the fresh challenge and the expected Worker revision `32aa1963cd007f9efcfd3a106bad4fa24e1cf6a5` and module ID `e515c1c8-3f3a-4e8f-85cc-9a7254aeb3c5`. Restore and verify the baseline after observations. `Disjoint` would describe only the first rejected row and does not authorize a guard change.
+
+Registry publications. 1. Azure operations and mutations. 0. The live kind and relationship remain unknown. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
