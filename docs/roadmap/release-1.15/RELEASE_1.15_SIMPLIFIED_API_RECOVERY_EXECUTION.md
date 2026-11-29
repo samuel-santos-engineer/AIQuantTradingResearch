@@ -1712,3 +1712,27 @@ The registry index and child byte hashes matched the local OCI records. The chil
 The locally verified Worker tuple is revision `f8621682417291b11f5d7d1752684cc8deb57a80` and module ID `1474ac0d-9279-4e82-96c8-a15f74f9c23a`. Use the exact candidate child for any separately approved temporary parallel-lab experiment, after rechecking quota and the rollback image. Use the dedicated existing lab key only in memory under authorization. Accept a storage reason only from an exact bounded DTO with a fresh matched challenge and the expected revision and module ID. Restore the verified baseline after the experiment and check readback and health.
 
 Registry publications. 1. Azure operations and mutations. 0. The responding Azure build and storage reason remain unverified. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Temporary parallel-lab source-bound diagnostic result
+
+Diagnostic PASS. The exact parallel-lab app `aiqr115-parallel-lab-wus2-7f5eabb5` was observed from 2026-11-29T03:23:32.827647Z through 2026-11-29T03:26:02.679956Z. The existing West US 2 Linux F1 app, HTTPS-only, blank startup override, runtime settings, dedicated private key channel, Information logging and exact pre-apply rollback were verified. Quota counters were 0/15 stop requests, 0/3,600,000 daily CPU ms and 0/180,000 short CPU ms. Post-observation quota was outside scope. Two GHCR digest reads verified the exact candidate and rollback manifest bytes and config descriptors.
+
+One image-only PATCH at 2026-11-29T03:23:56.387141Z returned 200 and configuration readback matched child `sha256:af9a175737c847a86b801528160ed2123459d9381cd289caad9941b35ad46684`. The fresh challenge checks used the qualified revision `f8621682417291b11f5d7d1752684cc8deb57a80` and Worker module ID `1474ac0d-9279-4e82-96c8-a15f74f9c23a`. The first health observation was intentionally scheduled at 60 seconds to allow activation within the existing 180-second budget. Two of at most three candidate health observations were made.
+
+| Probe | UTC request start | Result |
+| --- | --- | --- |
+| Anonymous health, first | 2026-11-29T03:24:56.387607Z | No HTTP status captured |
+| Anonymous health, second | 2026-11-29T03:25:41.387221Z | HTTP 200 literal Alive, TLS verified |
+| Authenticated BTC/USD opt-in diagnostic | 2026-11-29T03:25:42.205556Z | HTTP 200 diagnostic DTO. Fresh challenge and Worker tuple matched. STORAGE_UNAVAILABLE, MountPropagation. |
+| Authenticated ETH/USD opt-in diagnostic | 2026-11-29T03:25:43.183746Z | HTTP 200 diagnostic DTO. Fresh challenge and Worker tuple matched. STORAGE_UNAVAILABLE, MountPropagation. |
+| Post-restore anonymous health | 2026-11-29T03:26:01.865849Z | HTTP 200 literal Alive |
+
+`MountPropagation` identifies the existing shared/master marker check as the rejection category for the responding Worker. The reason does not identify whether the marker was shared or master, or whether it was on the private path, an ancestor, a descendant or unrelated mount. The diagnostic HTTP 200 confirms delivery of the exact diagnostic envelope. Dataset readiness and whole-container identity remain unverified. No snapshot candle payload, raw mount data, challenge or key was retained.
+
+One image-only restore PATCH returned 200 at 2026-11-29T03:25:44.693819Z. Readback verified `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c` and the single post-restore health observation returned Alive. Both writes were guarded by immediate configuration comparison and readback. Atomic conditional-write support was not verified. No explicit restart, key rotation, settings write, startup-log query, provider call, data import, deployment to another app or registry publication occurred.
+
+Operation count excluding token acquisition. Ten management reads including the existing dedicated key channel used only in memory, two image-only PATCHes, two candidate health GETs, two authenticated opt-in POSTs, one post-restore health GET and two GHCR digest reads.
+
+Offline validation passed 12 strict build-diagnostic checks and seven temporary orchestration cases. Eight receipt tests and UTF-8/LF and diff checks passed. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+Decision. Investigate the relationship between the propagating mount and the fixed private storage path before considering guard changes. The narrow proposed next step is a locally qualified, authenticated fixed classification of relationship and propagation kind, with no raw mountinfo, paths, identifiers or permissions changes. Any new live operation requires separate approval.
