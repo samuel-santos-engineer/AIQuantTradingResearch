@@ -1658,3 +1658,41 @@ Seventeen synthetic wire/receiver checks passed. The sketch reused the current s
 Implement the discriminator and fixed DTO in the existing `ResearchSnapshotContracts.cs` and `ResearchSnapshotEndpoint.cs`, add focused cases to `ResearchSnapshotEndpointTests.cs`, and qualify the strict operator receiver offline before any use. Preserve the production Python chart client. Use the existing source-bound, cached-base Linux image build and synthetic startup controls to verify candidate tuple extraction, auth precedence, challenge correlation, legacy response compatibility, `no-store`, finite reasons and non-disclosure. Compare a legacy image and the new image with the same opt-in request in isolated Linux fixtures. No Azure publication or deployment is part of that implementation scope.
 
 Decision. Seek approval for the bounded implementation and Linux qualification. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Source-bound authenticated diagnostic local qualification
+
+PASS. Implemented the opt-in diagnostic on the existing authenticated snapshot POST. The Worker returns the matched instrument, epoch and challenge, the executing assembly build tuple and the captured startup storage outcome in a bounded, non-cacheable `startupDiagnostic` response. Invalid or missing assembly identity yields a generic unavailable response without attribution. The diagnostic does not open or read the data source. Existing ordinary snapshot parsing, authentication, status, DTOs, guard and chart behavior are preserved.
+
+| Focused qualification | Passed | Exit |
+| --- | ---: | ---: |
+| .NET storage boundary, endpoint and initializer | 135 | 0 |
+| Python strict snapshot client | 36 | 0 |
+| Python chart, existing project virtual environment | 56 | 0 |
+| Receipt schema | 8 | 0 |
+| Owned Linux/amd64 candidate cases | 15 | 0 |
+| Owned Linux/amd64 legacy image comparison | 1 | 0 |
+
+```powershell
+dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStateInitializationTests' --logger 'console;verbosity=detailed'
+python -B -m unittest discover -s python/presentation -p 'test_research_snapshot_client.py' -q
+& $projectVenvPython -B -m unittest discover -s python/presentation -p 'test_research_chart.py' -q
+python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q
+python -B qualify_build_diagnostic.py f8621682417291b11f5d7d1752684cc8deb57a80 aiq-r115-build-diagnostic:api-f86216824172 1474ac0d-9279-4e82-96c8-a15f74f9c23a candidate
+python -B qualify_build_diagnostic.py 0092b41d1f968600f55abc3aefc2364b1ebfc2a1 aiq-r115-storage-header:api-0092b41d1f96 NONE legacy
+```
+
+The real Linux tests matched the full diagnostic response for both instruments. Qualified empty returned `DATASET_NOT_READY`, qualified synthetic sources returned `SOURCE_PRESENT`, and rejected storage returned `STORAGE_UNAVAILABLE` plus the expected fixed reason. The direct Worker test verified `NOT_OBSERVED`. Unauthorized and malformed requests disclosed no build tuple. Invalid, duplicate, or extra fields, bad epoch and unsupported instrument preserved fail-closed validation. The existing health and ordinary responses, 401 behavior, synthetic BTC numeric volume, ETH unavailable volume, and C# analytics passed. Wrong UID, missing platform hostname and malformed listener key still exited 1. The cached legacy image returned generic 400 for the opt-in body and preserved its ordinary response. Existing .NET analyzer and Streamlit bare-mode warnings were nonfatal. Linux evidence came from the isolated runtime matrix, alongside Windows tests with OS-gated Linux-only test bodies.
+
+| Exact local artifact | Identity |
+| --- | --- |
+| Source commit and tree | `f8621682417291b11f5d7d1752684cc8deb57a80`, `4db3b5800dc6dcb8e95ea2c4b6e05a797eae6c7f` |
+| Worker module version ID | `1474ac0d-9279-4e82-96c8-a15f74f9c23a` |
+| Worker DLL SHA-256 | `sha256:c695664266a69b870bedb6c28f71ae3f5b23920cf92254cdb868c7a37a1f2336` |
+| Context manifest | `sha256:c73f79c71b84f25e728d516424daa5ffe43b64326e83264cdb35fc94d14e41f3` |
+| OCI index | `sha256:490b4028d3e46d3db6efe0826712fc2848bd7131540f8af5e73b23cc06ac64f9` |
+| Linux/amd64 child | `sha256:af9a175737c847a86b801528160ed2123459d9381cd289caad9941b35ad46684` |
+| Config | `sha256:51c417a3b15aee0ac0b030e4c69d424d1dab333b8a3705d364bfb23f75f73840` |
+
+The tested Worker and publish-context Worker had the same SHA-256. The owned OCI archive independently verified the descriptor bytes and exact packaged Worker DLL. The build used the tracked Dockerfile/bootstrap, cached pinned base, no restore, no pull and network-disabled build instructions. The owned containers, archive and context were removed. The local image and synthetic driver were retained. Driver SHA-256 is `febc4be71e3c49286c88486ce4d694513acdec529aaa785f139d3886bd22fd09`.
+
+Decision. Separately approve exact-image publication. A later parallel-lab check must match a fresh challenge and the qualified build tuple before accepting the reason. Azure behavior and whole-container identity remain unverified. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
