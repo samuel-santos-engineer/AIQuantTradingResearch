@@ -1,5 +1,8 @@
 # Release 2.0 ? Linux Docker / development F1 qualification design
 
+> **Architecture transition (effective upon merge):** The frozen synthetic experiment and historical evidence remain intact as Stage A. Stage B uses shared historical data, offline OHLC-only ML predictions and Release 1.17 financial simulation. Separate Azure promotion is superseded by consolidated acceptance; local Linux qualification remains required. See [unified architecture](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/governance/QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md) and [implementation roadmap](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/roadmap/QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md). No deployment or other PR merge is authorized.
+
+
 Future procedures only. No model fit, build/container/browser experiment, image publication or deployment is authorized during planning. Never present planned assertions as PASS. Failed gates stop the phase.
 
 ## Proposed limits ? owner approval/measurement required
