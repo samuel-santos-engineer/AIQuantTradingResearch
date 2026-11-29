@@ -1882,3 +1882,26 @@ The registry index and child hashes matched the qualified local OCI bytes. The c
 A later temporary parallel-lab v3 test requires separate approval for the exact image, existing in-memory key channel, fresh quota and rollback verification, bounded observations, and restore. Accept the finite aggregate only after the fresh challenge and exact Worker tuple match revision `9e694aba5a289e79f887f5b391287ddf903f430d` and module ID `5c7041c3-4ba2-4ceb-93e5-dd9c8ab575b0`. A disjoint-only observation would classify lexical evidence and does not approve a guard change.
 
 Registry publications. 1. Azure operations and mutations. 0. The live aggregate remains unknown. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Temporary parallel-lab whole-table propagation diagnostic v3 result
+
+Diagnostic PASS on the exact parallel lab `aiqr115-parallel-lab-wus2-7f5eabb5` from 2026-11-29T03:58:13.880201Z through 2026-11-29T03:59:47.816078Z. Fresh preflight verified its West US 2 Linux F1 plan, normal app state and quota, HTTPS-only, blank startup, expected runtime settings, Information logging, rollback image and dedicated key in memory. Pre-apply counters were 0/15 stop requests, 0/3,600,000 daily CPU ms and 0/180,000 short CPU ms. Post-test quota was outside scope. Two GHCR reads verified the exact candidate and rollback manifest hashes and config descriptors.
+
+The image-only apply PATCH at 2026-11-29T03:58:26.360890Z returned 200. Configuration readback matched `sha256:21fedcba9f9e859ad73bf42b5e7752d5b184ac44f568e25fcf29bff915823bf3`. The receiver required fresh independent challenges, exact schema and Worker tuple `9e694aba5a289e79f887f5b391287ddf903f430d` / `5c7041c3-4ba2-4ceb-93e5-dd9c8ab575b0` before accepting the finite result.
+
+| Observation | UTC request start | Result |
+| --- | --- | --- |
+| Candidate /health | 2026-11-29T03:59:26.361334Z | HTTP 200 literal Alive after the first 60-second observation slot |
+| Authenticated BTC/USD v3 diagnostic | 2026-11-29T03:59:27.261336Z | HTTP 200 diagnostic DTO. Worker and challenge matched. STORAGE_UNAVAILABLE, MountPropagation, Master, Disjoint, DisjointOnly. |
+| Authenticated ETH/USD v3 diagnostic | 2026-11-29T03:59:28.117734Z | HTTP 200 diagnostic DTO. Worker and challenge matched. STORAGE_UNAVAILABLE, MountPropagation, Master, Disjoint, DisjointOnly. |
+| Post-restore /health | 2026-11-29T03:59:47.003710Z | HTTP 200 literal Alive |
+
+The first rejected row was a lexically disjoint master mount. The verified `DisjointOnly` result classified all shared/master marker rows in the usable bounded table, with none on the root, private path, ancestor or descendant according to the classifier. This is lexical evidence from the responding Worker. It does not establish mount-graph isolation, qualify the directory or database checks that come later, or attest the running OCI digest. The diagnostic 200 does not establish dataset readiness. No challenge, key, pathname, mount ID or raw mount data was retained.
+
+One restore PATCH at 2026-11-29T03:59:29.897076Z returned 200. Readback matched `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c`, and one subsequent health probe returned Alive. Writes used immediate compare and readback. Atomic conditional-write support remains unverified.
+
+Operation count excluding token acquisition. Ten management reads including the in-memory key-channel read, two image-only PATCHes, one candidate health GET, two authenticated v3 POSTs, one post-restore health GET and two GHCR reads. No explicit restart, settings write, key change, SCM query, provider request, data import, other app access or registry publication.
+
+Verification. Twelve strict synthetic v3 receiver checks, seven orchestration cases, eight receipt-schema tests, UTF-8/LF and diff checks passed.
+
+Decision. Review the WP09 storage contract for a prospective, explicitly approved exception to the namespace-wide propagation rejection. The evidence supports evaluating only lexically disjoint markers, with independent isolation evidence and all other guards retained. Do not change the guard under diagnostic authority. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
