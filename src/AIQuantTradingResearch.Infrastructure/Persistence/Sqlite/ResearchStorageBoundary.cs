@@ -21,7 +21,10 @@ public static class ResearchStorageBoundary
     public enum PropagationKind { Unverified, Shared, Master, SharedAndMaster }
     public enum MountRelationship { Unverified, Root, Ancestor, PrivatePath, Descendant, Disjoint }
 
-    public sealed record PropagationObservation(PropagationKind Kind, MountRelationship Relationship);
+    public enum PropagationAggregate { Unverified, DisjointOnly, PrivatePathRelated }
+
+    public sealed record PropagationObservation(PropagationKind Kind, MountRelationship Relationship,
+        PropagationAggregate Aggregate = PropagationAggregate.Unverified);
 
     /// <summary>Operator-only bounded probe; no SQLite, provider, secrets or public endpoint.</summary>
     public static IReadOnlyDictionary<string, bool> ProbeStaging()
@@ -198,7 +201,11 @@ public static class ResearchStorageBoundary
             var path = Decode(left[4]); var root = Decode(left[3]);
             if (stagingEphemeral && left.Skip(6).Any(x => x.StartsWith("shared:", StringComparison.Ordinal) || x.StartsWith("master:", StringComparison.Ordinal)))
             {
-                reportPropagation?.Invoke(ObservePropagation(left.AsSpan(6), path, directory));
+                if (reportPropagation is not null)
+                {
+                    var observed = ObservePropagation(left.AsSpan(6), path, directory);
+                    reportPropagation(observed with { Aggregate = ObservePropagationAggregate(lines, directory) });
+                }
                 throw Reject(report, Rejection.MountPropagation);
             }
             if (stagingEphemeral && path.StartsWith(directory + "/", StringComparison.Ordinal))
@@ -218,6 +225,51 @@ public static class ResearchStorageBoundary
             expectedMount is not null && expectedMount != mount.Path) throw Reject(report, Rejection.RootMountIdentity);
         return mount;
     }
+    private static PropagationAggregate ObservePropagationAggregate(IEnumerable<string> lines, string directory)
+    {
+        // Production supplies the already read, bounded mount table. Do not reread procfs or
+        // re-enumerate a potentially changing or one-shot source.
+        if (lines is not IReadOnlyList<string> snapshot || snapshot.Count is < 1 or > 4096)
+            return PropagationAggregate.Unverified;
+
+        var ids = new HashSet<int>();
+        var roots = 0;
+        var result = PropagationAggregate.Unverified;
+        foreach (var line in snapshot)
+        {
+            if (line.Length is < 1 or > 16384) return PropagationAggregate.Unverified;
+            var sides = line.Split(" - ", StringSplitOptions.None);
+            if (sides.Length != 2) return PropagationAggregate.Unverified;
+            var left = sides[0].Split(' ');
+            var right = sides[1].Split(' ');
+            if (left.Length < 6 || right.Length < 3 || left.Any(string.IsNullOrEmpty) || right.Any(string.IsNullOrEmpty) ||
+                !int.TryParse(left[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ||
+                id < 1 || !ids.Add(id) ||
+                !uint.TryParse(left[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _) ||
+                left[2].Split(':') is not { Length: 2 } device || device.Any(part => !uint.TryParse(part, out _)) ||
+                !left[3].StartsWith('/'))
+                return PropagationAggregate.Unverified;
+
+            var path = Decode(left[4]);
+            var relationship = RelateMountPath(path, directory);
+            if (relationship == MountRelationship.Unverified) return PropagationAggregate.Unverified;
+            if (relationship == MountRelationship.Root) roots++;
+
+            var fields = left.AsSpan(6);
+            var hasPropagation = false;
+            foreach (var field in fields)
+                if (field.StartsWith("shared:", StringComparison.Ordinal) || field.StartsWith("master:", StringComparison.Ordinal))
+                    hasPropagation = true;
+            if (!hasPropagation) continue;
+
+            if (ObservePropagation(fields, path, directory).Kind == PropagationKind.Unverified)
+                return PropagationAggregate.Unverified;
+            if (relationship != MountRelationship.Disjoint) result = PropagationAggregate.PrivatePathRelated;
+            else if (result != PropagationAggregate.PrivatePathRelated) result = PropagationAggregate.DisjointOnly;
+        }
+        return roots == 1 ? result : PropagationAggregate.Unverified;
+    }
+
     private static PropagationObservation ObservePropagation(ReadOnlySpan<string> fields, string path, string directory)
     {
         var shared = false;
@@ -242,15 +294,19 @@ public static class ResearchStorageBoundary
             _ => PropagationKind.Unverified
         };
 
-        // Report only the lexical relationship in this one kernel row.
-        if (path == "/") return new(kind, MountRelationship.Root);
+        return new(kind, RelateMountPath(path, directory));
+    }
+
+    private static MountRelationship RelateMountPath(string path, string directory)
+    {
+        if (path == "/") return MountRelationship.Root;
         if (!path.StartsWith('/') || path.Any(c => c is < '!' or > '~' || c == '\\') ||
             path[1..].Split('/').Any(segment => segment is "" or "." or ".."))
-            return new(kind, MountRelationship.Unverified);
-        if (path == directory) return new(kind, MountRelationship.PrivatePath);
-        if (directory.StartsWith(path + "/", StringComparison.Ordinal)) return new(kind, MountRelationship.Ancestor);
-        if (path.StartsWith(directory + "/", StringComparison.Ordinal)) return new(kind, MountRelationship.Descendant);
-        return new(kind, MountRelationship.Disjoint);
+            return MountRelationship.Unverified;
+        if (path == directory) return MountRelationship.PrivatePath;
+        if (directory.StartsWith(path + "/", StringComparison.Ordinal)) return MountRelationship.Ancestor;
+        if (path.StartsWith(directory + "/", StringComparison.Ordinal)) return MountRelationship.Descendant;
+        return MountRelationship.Disjoint;
     }
 
     private static string Decode(string value) => value.Replace("\\040", " ", StringComparison.Ordinal)

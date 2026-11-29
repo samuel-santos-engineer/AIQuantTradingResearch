@@ -83,6 +83,7 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
     [Theory]
     [InlineData(ResearchSnapshotJson.DiagnosticSchema)]
     [InlineData(ResearchSnapshotJson.PropagationDiagnosticSchema)]
+    [InlineData(ResearchSnapshotJson.PropagationAggregateDiagnosticSchema)]
     public async Task OptInDiagnosticCorrelatesTheExecutingWorkerWithoutChangingNormalSnapshots(string schema)
     {
         using var cert = Certificate();
@@ -135,7 +136,7 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
             var moduleId = assembly.ManifestModule.ModuleVersionId.ToString("D");
             Assert.Equal(moduleId, build.GetProperty("moduleVersionId").GetString());
             var storage = body.GetProperty("storage");
-            if (schema == ResearchSnapshotJson.PropagationDiagnosticSchema)
+            if (schema is ResearchSnapshotJson.PropagationDiagnosticSchema or ResearchSnapshotJson.PropagationAggregateDiagnosticSchema)
             {
                 ResearchSnapshotJson.Exact(storage, "outcome", "reason", "propagation");
                 Assert.Equal(JsonValueKind.Null, storage.GetProperty("propagation").ValueKind);

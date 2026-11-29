@@ -26,6 +26,7 @@ public static partial class ResearchSnapshotJson
     public const int RequestLimit = 4096;
     public const string DiagnosticSchema = "aiq-research-diagnostic/1";
     public const string PropagationDiagnosticSchema = "aiq-research-diagnostic/2";
+    public const string PropagationAggregateDiagnosticSchema = "aiq-research-diagnostic/3";
     public const int ResponseLimit = 4194304;
     public static readonly string[] Collections = ["candles", "analytics", "classifications", "events", "researchUnavailableIntervals", "marketDataGapIntervals"];
     public static bool Counter(string? value, bool positive = false) => value is not null &&
@@ -55,7 +56,7 @@ public static partial class ResearchSnapshotJson
             var e = doc.RootElement;
             if (allowDiagnostic && e.ValueKind == JsonValueKind.Object &&
                 e.TryGetProperty("schemaVersion", out var version) && version.ValueKind == JsonValueKind.String &&
-                version.GetString() is (DiagnosticSchema or PropagationDiagnosticSchema) and { } diagnosticSchema)
+                version.GetString() is (DiagnosticSchema or PropagationDiagnosticSchema or PropagationAggregateDiagnosticSchema) and { } diagnosticSchema)
             {
                 Exact(e, "schemaVersion", "instrument", "requestEpoch", "challenge");
                 var challenge = Text(e, "challenge");

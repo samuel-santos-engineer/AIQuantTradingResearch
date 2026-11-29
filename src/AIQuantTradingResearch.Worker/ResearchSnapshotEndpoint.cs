@@ -154,10 +154,17 @@ public static class ResearchSnapshotEndpoint
         };
         var reason = qualification == StorageQualification.Rejected ? FixedStorageReason(rejectionReason) : null;
         var storage = ResearchSnapshotTransformer.Map(("outcome", outcome), ("reason", reason));
-        if (request.SchemaVersion == ResearchSnapshotJson.PropagationDiagnosticSchema)
-            storage["propagation"] = reason == "MountPropagation" && propagation is not null
-                ? ResearchSnapshotTransformer.Map(("kind", propagation.Kind.ToString()), ("relationship", propagation.Relationship.ToString()))
-                : null;
+        if (request.SchemaVersion is ResearchSnapshotJson.PropagationDiagnosticSchema or ResearchSnapshotJson.PropagationAggregateDiagnosticSchema)
+        {
+            storage["propagation"] = null;
+            if (reason == "MountPropagation" && propagation is not null)
+            {
+                var details = ResearchSnapshotTransformer.Map(("kind", propagation.Kind.ToString()), ("relationship", propagation.Relationship.ToString()));
+                if (request.SchemaVersion == ResearchSnapshotJson.PropagationAggregateDiagnosticSchema)
+                    details["aggregate"] = propagation.Aggregate.ToString();
+                storage["propagation"] = details;
+            }
+        }
         var body = ResearchSnapshotJson.Serialize(ResearchSnapshotTransformer.Map(
             ("schemaVersion", request.SchemaVersion), ("type", "startupDiagnostic"),
             ("instrument", request.Instrument), ("requestEpoch", request.RequestEpoch), ("challenge", challenge),
