@@ -24,6 +24,7 @@ public static partial class ResearchSnapshotJson
     [GeneratedRegex(@"\A1\.(?:0|[1-9][0-9]?)\z", RegexOptions.CultureInvariant)]
     private static partial Regex SchemaPattern();
     public const int RequestLimit = 4096;
+    public const string DiagnosticSchema = "aiq-research-diagnostic/1";
     public const int ResponseLimit = 4194304;
     public static readonly string[] Collections = ["candles", "analytics", "classifications", "events", "researchUnavailableIntervals", "marketDataGapIntervals"];
     public static bool Counter(string? value, bool positive = false) => value is not null &&
@@ -40,23 +41,49 @@ public static partial class ResearchSnapshotJson
             throw new ResearchSnapshotException("INVALID_IDENTITY");
         return result;
     }
-    public static ResearchSnapshotRequest Request(byte[] bytes)
+    public static ResearchSnapshotRequest Request(byte[] bytes) => ReadRequest(bytes, allowDiagnostic: false).Snapshot;
+
+    public static (ResearchSnapshotRequest Snapshot, string? Challenge) RequestWithDiagnostic(byte[] bytes) =>
+        ReadRequest(bytes, allowDiagnostic: true);
+
+    private static (ResearchSnapshotRequest Snapshot, string? Challenge) ReadRequest(byte[] bytes, bool allowDiagnostic)
     {
         try
         {
             using var doc = Parse(bytes, RequestLimit);
-            var e = doc.RootElement; Exact(e, "schemaVersion", "instrument", "requestEpoch", "knownIdentity");
+            var e = doc.RootElement;
+            if (allowDiagnostic && e.ValueKind == JsonValueKind.Object &&
+                e.TryGetProperty("schemaVersion", out var version) && version.ValueKind == JsonValueKind.String &&
+                version.GetString() == DiagnosticSchema)
+            {
+                Exact(e, "schemaVersion", "instrument", "requestEpoch", "challenge");
+                var challenge = Text(e, "challenge");
+                if (challenge.Length != 32 || !challenge.All(char.IsAsciiHexDigitLower))
+                    throw new ResearchSnapshotException("MALFORMED_REQUEST");
+                return (new(DiagnosticSchema, Instrument(e), Epoch(e), null), challenge);
+            }
+            Exact(e, "schemaVersion", "instrument", "requestEpoch", "knownIdentity");
             var schema = Text(e, "schemaVersion"); if (!Schema(schema)) throw new ResearchSnapshotException("UNSUPPORTED_SCHEMA");
-            var instrument = Text(e, "instrument"); if (instrument is not ("BTC/USD" or "ETH/USD")) throw new ResearchSnapshotException("UNSUPPORTED_INSTRUMENT");
-            var epoch = Text(e, "requestEpoch"); if (!Counter(epoch)) throw new ResearchSnapshotException("INVALID_EPOCH");
+            var instrument = Instrument(e);
+            var epoch = Epoch(e);
             ResearchSnapshotIdentity? identity;
             try { identity = e.GetProperty("knownIdentity").ValueKind == JsonValueKind.Null ? null : Identity(e.GetProperty("knownIdentity")); }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or ResearchSnapshotException) { throw new ResearchSnapshotException("INVALID_IDENTITY"); }
-            return new(schema, instrument, epoch, identity);
+            return (new(schema, instrument, epoch, identity), null);
         }
         catch (ResearchSnapshotException) { throw; }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or DecoderFallbackException or FormatException or OverflowException)
         { throw new ResearchSnapshotException("MALFORMED_REQUEST"); }
+    }
+    private static string Instrument(JsonElement e)
+    {
+        var instrument = Text(e, "instrument");
+        return instrument is "BTC/USD" or "ETH/USD" ? instrument : throw new ResearchSnapshotException("UNSUPPORTED_INSTRUMENT");
+    }
+    private static string Epoch(JsonElement e)
+    {
+        var epoch = Text(e, "requestEpoch");
+        return Counter(epoch) ? epoch : throw new ResearchSnapshotException("INVALID_EPOCH");
     }
     public static void Exact(JsonElement e, params string[] keys)
     {

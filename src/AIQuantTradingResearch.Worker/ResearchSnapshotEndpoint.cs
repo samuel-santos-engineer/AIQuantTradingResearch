@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -35,6 +36,7 @@ public static class ResearchSnapshotEndpoint
 {
     private enum StorageQualification { NotObserved, Qualified, Rejected }
     private const string StorageRejectionHeader = "X-AIQ-Storage-Rejection";
+    private const int DiagnosticResponseLimit = 1024;
 
     public static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null) =>
         Create(source, apiKey, certificate, port, listenAddress, transport, StorageQualification.NotObserved);
@@ -89,7 +91,14 @@ public static class ResearchSnapshotEndpoint
                     if (buffer.Length + count > ResearchSnapshotJson.RequestLimit) throw new ResearchSnapshotException("REQUEST_TOO_LARGE");
                     buffer.Write(chunk, 0, count);
                 }
-                parsed = ResearchSnapshotJson.Request(buffer.ToArray());
+                var requestDto = ResearchSnapshotJson.RequestWithDiagnostic(buffer.ToArray());
+                parsed = requestDto.Snapshot;
+                if (requestDto.Challenge is { } challenge)
+                {
+                    await WriteDiagnostic(context, parsed, challenge, storageQualification, source is not null,
+                        storageRejectionReason, deadline.Token);
+                    return;
+                }
                 if (storageQualification == StorageQualification.Rejected)
                 {
                     await Error(context, 503, "STORAGE_UNAVAILABLE", context.RequestAborted, parsed, storageRejectionReason);
@@ -118,6 +127,46 @@ public static class ResearchSnapshotEndpoint
         });
         return app;
     }
+    private static string FixedStorageReason(string? reason) => reason switch
+    {
+        "HostOptions" or "PrivatePath" or "KernelEvidence" or "MountPropagation" or "NestedPrivateMount" or
+            "RootMountIdentity" or "RootMountReadOnly" or "PrivateDirectory" or "StateOpen" or "StateValidation" => reason,
+        _ => "Unclassified"
+    };
+
+    private static async Task WriteDiagnostic(HttpContext context, ResearchSnapshotRequest request, string challenge,
+        StorageQualification qualification, bool sourcePresent, string? rejectionReason, CancellationToken token)
+    {
+        var assembly = typeof(ResearchSnapshotEndpoint).Assembly;
+        var info = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var separator = info?.LastIndexOf('+') ?? -1;
+        var revision = separator < 0 ? null : info![(separator + 1)..];
+        var module = assembly.ManifestModule.ModuleVersionId;
+        if (revision is not { Length: 40 } || !revision.All(char.IsAsciiHexDigitLower) || module == Guid.Empty)
+            throw new ResearchSnapshotException("DATA_UNAVAILABLE");
+
+        var outcome = qualification switch
+        {
+            StorageQualification.Rejected => "STORAGE_UNAVAILABLE",
+            StorageQualification.Qualified => sourcePresent ? "SOURCE_PRESENT" : "DATASET_NOT_READY",
+            _ => "NOT_OBSERVED"
+        };
+        var body = ResearchSnapshotJson.Serialize(ResearchSnapshotTransformer.Map(
+            ("schemaVersion", ResearchSnapshotJson.DiagnosticSchema), ("type", "startupDiagnostic"),
+            ("instrument", request.Instrument), ("requestEpoch", request.RequestEpoch), ("challenge", challenge),
+            ("build", ResearchSnapshotTransformer.Map(("revision", revision), ("moduleVersionId", module.ToString("D")))),
+            ("storage", ResearchSnapshotTransformer.Map(("outcome", outcome),
+                ("reason", qualification == StorageQualification.Rejected ? FixedStorageReason(rejectionReason) : null)))));
+        if (body.Length > DiagnosticResponseLimit) throw new ResearchSnapshotException("RESPONSE_TOO_LARGE");
+
+        token.ThrowIfCancellationRequested();
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.StatusCode = 200;
+        context.Response.ContentType = "application/json; charset=utf-8";
+        context.Response.ContentLength = body.Length;
+        await context.Response.Body.WriteAsync(body, token);
+    }
+
     private static async Task Error(HttpContext context, int status, string code, CancellationToken token,
         ResearchSnapshotRequest? request = null, string? storageRejectionReason = null)
     {
@@ -127,13 +176,7 @@ public static class ResearchSnapshotEndpoint
             ("error", ResearchSnapshotTransformer.Map(("code", code), ("message", "Request unavailable."), ("retryAfterSeconds", status is 429 or 503 ? 1 : null)))));
         if (status == 503 && code == "STORAGE_UNAVAILABLE" && request is not null)
         {
-            context.Response.Headers[StorageRejectionHeader] = storageRejectionReason switch
-            {
-                "HostOptions" or "PrivatePath" or "KernelEvidence" or "MountPropagation" or "NestedPrivateMount" or
-                    "RootMountIdentity" or "RootMountReadOnly" or "PrivateDirectory" or "StateOpen" or "StateValidation"
-                    => storageRejectionReason,
-                _ => "Unclassified"
-            };
+            context.Response.Headers[StorageRejectionHeader] = FixedStorageReason(storageRejectionReason);
             context.Response.Headers.CacheControl = "no-store";
         }
         else

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Security;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -77,6 +78,74 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
         Assert.Equal(1, await ResearchSnapshotEndpoint.RunAsync(_ => throw new InvalidOperationException("fake-private-path fake-secret"), diagnostics));
         Assert.Equal("Research snapshot startup. stage=CONFIGURATION" + Environment.NewLine +
             "Research snapshot service unavailable. stage=CONFIGURATION" + Environment.NewLine, diagnostics.ToString());
+    }
+
+    [Fact]
+    public async Task OptInDiagnosticCorrelatesTheExecutingWorkerWithoutChangingNormalSnapshots()
+    {
+        using var cert = Certificate();
+        await using var app = ResearchSnapshotEndpoint.Create(null, Key, cert);
+        await app.StartAsync();
+        using var client = Client(app.Urls.Single(), cert);
+        const string challenge = "36d8b432f8be4e51a3944d9a34bba2e8";
+        static StringContent Diagnostic(string challenge) => new(JsonSerializer.Serialize(new
+        {
+            schemaVersion = ResearchSnapshotJson.DiagnosticSchema, instrument = "ETH/USD", requestEpoch = "37", challenge
+        }), Encoding.UTF8, "application/json");
+
+        using var denied = await client.PostAsync("/v1/research/snapshot", Diagnostic(challenge));
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        var denial = await denied.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(challenge, denial);
+        Assert.DoesNotContain("moduleVersionId", denial);
+
+        client.DefaultRequestHeaders.Add("X-API-Key", Key);
+        using var malformed = await client.PostAsync("/v1/research/snapshot", Diagnostic(challenge.ToUpperInvariant()));
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+        Assert.DoesNotContain("moduleVersionId", await malformed.Content.ReadAsStringAsync());
+
+        using var response = await client.PostAsync("/v1/research/snapshot", Diagnostic(challenge));
+        var assembly = typeof(ResearchSnapshotEndpoint).Assembly;
+        var revision = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            .Split('+').LastOrDefault();
+        if (revision is not { Length: 40 } || !revision.All(char.IsAsciiHexDigitLower))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.DoesNotContain("moduleVersionId", await response.Content.ReadAsStringAsync());
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var payload = await response.Content.ReadAsByteArrayAsync();
+            Assert.InRange(payload.Length, 1, 1024);
+            using var doc = ResearchSnapshotJson.Parse(payload);
+            var body = doc.RootElement;
+            ResearchSnapshotJson.Exact(body, "schemaVersion", "type", "instrument", "requestEpoch", "challenge", "build", "storage");
+            Assert.Equal(ResearchSnapshotJson.DiagnosticSchema, body.GetProperty("schemaVersion").GetString());
+            Assert.Equal("startupDiagnostic", body.GetProperty("type").GetString());
+            Assert.Equal("ETH/USD", body.GetProperty("instrument").GetString());
+            Assert.Equal("37", body.GetProperty("requestEpoch").GetString());
+            Assert.Equal(challenge, body.GetProperty("challenge").GetString());
+            var build = body.GetProperty("build");
+            ResearchSnapshotJson.Exact(build, "revision", "moduleVersionId");
+            Assert.Equal(revision, build.GetProperty("revision").GetString());
+            var moduleId = assembly.ManifestModule.ModuleVersionId.ToString("D");
+            Assert.Equal(moduleId, build.GetProperty("moduleVersionId").GetString());
+            var storage = body.GetProperty("storage");
+            ResearchSnapshotJson.Exact(storage, "outcome", "reason");
+            Assert.Equal("NOT_OBSERVED", storage.GetProperty("outcome").GetString());
+            Assert.Equal(JsonValueKind.Null, storage.GetProperty("reason").ValueKind);
+            await using var artifact = File.OpenRead(assembly.Location);
+            var digest = Convert.ToHexStringLower(await SHA256.HashDataAsync(artifact));
+            evidence.WriteLine($"QUALIFIED_WORKER_BUILD {revision} {moduleId} {digest}");
+        }
+
+        using var ordinary = await client.PostAsync("/v1/research/snapshot", Body("ETH/USD", "38"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, ordinary.StatusCode);
+        using var normal = JsonDocument.Parse(await ordinary.Content.ReadAsByteArrayAsync());
+        ResearchSnapshotJson.Exact(normal.RootElement, "schemaVersion", "type", "instrument", "requestEpoch", "observedAt", "error");
+        Assert.Equal("DATASET_NOT_READY", normal.RootElement.GetProperty("error").GetProperty("code").GetString());
     }
 
     private const string Key = "offline-test-service-key-12345678";
