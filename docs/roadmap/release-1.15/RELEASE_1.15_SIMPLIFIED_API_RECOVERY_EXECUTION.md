@@ -1609,3 +1609,26 @@ The registry index and child byte hashes matched the local OCI artifacts. The ch
 For a separate bounded parallel-lab-only experiment, verify the fresh rollback configuration and quotas before apply. Preserve the lab key and read it only under explicit approval. Qualify the existing strict snapshot DTO before retaining one exact allowlisted `X-AIQ-Storage-Rejection` value. Missing, duplicate or unknown values leave the reason unresolved. Restore the verified baseline after observation unless the owner separately authorizes retention.
 
 Registry publications. 1. Azure operations and mutations. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Temporary parallel-lab storage reason header observation
+
+From 2026-11-29T00:24:26.093727Z through 2026-11-29T00:25:19.230272Z, ran the owner-approved temporary experiment on the exact existing parallel lab `aiqr115-parallel-lab-wus2-7f5eabb5`. Two GHCR manifest reads verified the candidate and rollback child hashes and their config descriptors. The West US 2 Linux F1 plan, exact app identity, normal app state, HTTPS-only, blank startup, Information logging, expected port/config and existing dedicated lab key in memory were rechecked. Pre-apply quota was 0/15 stop requests, 0/3,600,000 daily CPU ms and 0/180,000 short-period CPU ms. Post-probe quota is unknown.
+
+An immediate rollback-image comparison preceded one image-only HTTP 200 PATCH at 2026-11-29T00:24:40.336392Z. The ARM readback matched the approved candidate `sha256:a53c1ad98f5dcfc7023d1b10e64f95d1790bd3058775474071b2f01f8a69d529`, source `0092b41d1f968600f55abc3aefc2364b1ebfc2a1`. No atomic conditional-write behavior or running-image attestation was verified.
+
+| Observation | UTC request start | Result |
+| --- | --- | --- |
+| Candidate anonymous /health | 2026-11-29T00:24:55.336469Z | HTTP 200, literal Alive, TLS verified |
+| Candidate authenticated BTC/USD | 2026-11-29T00:24:57.014245Z | HTTP 503 correlated, schema-valid STORAGE_UNAVAILABLE. Reason header absent. No no-store directive observed. |
+| Candidate authenticated ETH/USD | 2026-11-29T00:24:58.081825Z | HTTP 503 correlated, schema-valid STORAGE_UNAVAILABLE. Reason header absent. No no-store directive observed. |
+| Restored anonymous /health | 2026-11-29T00:25:17.209216Z | HTTP 200, literal Alive |
+
+The baseline diagnostic classification passed. The header-specific objective is BLOCKED because neither authenticated response exposed an allowlisted reason. Missing both response headers is consistent with either the previous image still serving at probe time or the response headers being removed in transit. These observations do not establish either explanation. ARM readback alone identifies configuration. The storage reason and running digest remain unknown.
+
+The current configured image was checked before the approved image-only restore. One restore PATCH returned HTTP 200 at 2026-11-29T00:24:59.913753Z, and readback matched the verified rollback child `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c`. A single post-restore health observation returned literal Alive. No explicit restart, settings write, key rotation, data import, provider request, deployment to another app, SCM probe or registry write occurred.
+
+Operation inventory excluding token acquisition. Ten management reads including one in-memory key-channel read, two image-only PATCHes, one anonymous candidate health GET, two authenticated snapshot POSTs and one anonymous rollback health GET. Two GHCR digest reads. Registry publications and credential output or persistence. 0.
+
+Offline checks passed eight header-projection cases and seven temporary orchestration cases. Missing, duplicate, unrecognized and combined values are withheld, and the header is considered only after strict authenticated error classification. UTF-8/LF and diff checks passed.
+
+Decision. Investigate candidate attribution before using a missing header to evaluate Azure storage compatibility. An offline next step is designing a bounded, authenticated, source-bound diagnostic response contract with explicit compatibility handling and local qualification. A new live experiment requires separate approval. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
