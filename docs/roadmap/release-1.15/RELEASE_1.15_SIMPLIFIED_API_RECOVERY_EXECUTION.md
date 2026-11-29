@@ -1866,3 +1866,19 @@ Ten new synthetic guard fixtures covered disjoint-only, a later private ancestor
 The tracked Dockerfile/bootstrap build used the cached pinned base with no restore, pull or network-enabled build instructions. Local OCI verification checked artifact digest bytes, application layer and exact packaged Worker. Owned containers, context and archive were removed. The candidate and synthetic runner were retained locally. Runner SHA-256 is `d565682b7ce68efff8fa159e4ea2854c5bcb4d0f4d5796b46526edf29b26834e`.
 
 Decision. Seek separate approval for exact-image publication before a bounded rollback-protected parallel-lab test. Preserve the guard and do not infer a supported Azure layout from synthetic examples. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Whole-table propagation diagnostic v3 image publication
+
+PASS from 2026-11-29T03:55:55.914974Z through 2026-11-29T03:56:14.365467Z. Published exactly one tag, `ghcr.io/samuel-santos-engineer/aiquanttradingresearch:r115-propagation-aggregate-api-9e694aba5a28`, for source `9e694aba5a289e79f887f5b391287ddf903f430d`. The tag preflight found no existing reference. Local image ID, platform, source revision, service user and listener port matched the qualified image before publication.
+
+| Registry verification | Identity |
+| --- | --- |
+| OCI index bytes | `sha256:09d042c178508b5c89abfc2baa9283c6d59698f3e59c0abec7cc42b372b5b19e` |
+| Linux/amd64 child bytes | `sha256:21fedcba9f9e859ad73bf42b5e7752d5b184ac44f568e25fcf29bff915823bf3` |
+| Config descriptor in the verified child | `sha256:6f1dbc13d96f7dd37406dea606dd328377de02d58e6cbecd1ca08f978b189d7d` |
+
+The registry index and child hashes matched the qualified local OCI bytes. The child references the verified local config descriptor. No config blob was separately fetched.
+
+A later temporary parallel-lab v3 test requires separate approval for the exact image, existing in-memory key channel, fresh quota and rollback verification, bounded observations, and restore. Accept the finite aggregate only after the fresh challenge and exact Worker tuple match revision `9e694aba5a289e79f887f5b391287ddf903f430d` and module ID `5c7041c3-4ba2-4ceb-93e5-dd9c8ab575b0`. A disjoint-only observation would classify lexical evidence and does not approve a guard change.
+
+Registry publications. 1. Azure operations and mutations. 0. The live aggregate remains unknown. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
