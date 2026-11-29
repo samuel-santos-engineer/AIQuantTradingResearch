@@ -1,5 +1,8 @@
 # Release 2.0 WP01 proposed implementation authority
 
+> **Architecture transition (effective upon merge):** The frozen synthetic experiment and historical evidence remain intact as Stage A. Stage B uses shared historical data, offline OHLC-only ML predictions and Release 1.17 financial simulation. Separate Azure promotion is superseded by consolidated acceptance; local Linux qualification remains required. See [unified architecture](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/governance/QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md) and [implementation roadmap](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/roadmap/QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md). No deployment or other PR merge is authorized.
+
+
 Owner review for [issue #481](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/issues/481) and [milestone #60](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/milestone/60). WP01 changes only this document and [EVALUATION_CONTRACT.md](EVALUATION_CONTRACT.md). Acceptance freezes the contract. Each later activity requires separate owner authorization for its issue, phase, literal paths, execution and dependencies. Refresh main before each task, record the source SHA, use a separate scoped branch and PR, and write all new or changed text in UTF-8 with LF. Check exact changed paths, CRLF and `git diff --check` before commit or PR. Review any changes to the contract before implementing against them.
 
 ## Scope and precedence
