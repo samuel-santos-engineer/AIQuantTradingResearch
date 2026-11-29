@@ -297,6 +297,19 @@ def validate_inventory(cases):
     ]
     require(cases["focused_transitions"] == expected_transitions, "invalid focused transitions")
 
+    expected_ids = {
+        "browser_interactions": ("labels", "keyboard", "focus", "layout", "hover", "utc",
+                                 "modebar", "zoom", "pan", "volume", "system-health"),
+        "negative_controls": ("missing-report", "corrupt-report"),
+        "http": tuple(case["id"] for case in http_inventory()),
+        "runtime": ("identity", "assets", "startup", "identity-drop", "cgroups", "mounts",
+                    "timing", "cleanup"),
+        "regressions": ("application", "infrastructure", "python-offline", "python-image"),
+    }
+    for group, expected in expected_ids.items():
+        require(tuple(case["id"] for case in cases[group]) == expected,
+                f"qualification IDs changed for {group}")
+
 
 DIGEST = r"sha256:[0-9a-f]{64}"
 HEX = r"[0-9a-f]{64}"
