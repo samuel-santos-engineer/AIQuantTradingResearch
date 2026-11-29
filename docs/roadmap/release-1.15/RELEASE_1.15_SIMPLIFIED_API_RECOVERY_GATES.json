@@ -3758,6 +3758,175 @@
       "rollback_state": "No Azure calls, mutations or registry publication. Historical restored image only.",
       "next_action": "Request separate approval for a bounded authenticated-only fixed-enum reason projection from the existing Worker storage fallback; collect no raw logs, filesystem data, or identifiers.",
       "rest": []
+    },
+    {
+      "gate_id": "WP09_G0",
+      "attempt": 1,
+      "started_at_utc": "2026-11-29T04:16:50Z",
+      "ended_at_utc": "2026-11-29T04:18:54Z",
+      "status": "PASS",
+      "source_commit": "e104688d89afaad2085fb6a73902e693a6e8a2a6",
+      "environment": "local",
+      "objective": "Reconcile WP09 authority and PR head",
+      "commands_or_test_ids": [
+        "Offline source and evidence review"
+      ],
+      "expected": "Identify exact authority and implementation drift.",
+      "observed": "Fetched and local PR head matched. Existing contract names the original site and role instance0. The runtime opt-in and transport checks omit those exact constraints.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_WP01_ENGINEERING_CONTRACT.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Azure operations and mutations, registry publications and Docker runs were zero.",
+      "next_action": "Request owner approval of the exact proposal and identity decision before any runtime work. Assess independent isolation evidence offline.",
+      "rest": []
+    },
+    {
+      "gate_id": "WP09_G1",
+      "attempt": 1,
+      "started_at_utc": "2026-11-29T04:16:50Z",
+      "ended_at_utc": "2026-11-29T04:18:54Z",
+      "status": "BLOCKED",
+      "source_commit": "e104688d89afaad2085fb6a73902e693a6e8a2a6",
+      "environment": "local",
+      "objective": "Evaluate isolation from authoritative Linux documentation and recorded evidence",
+      "commands_or_test_ids": [
+        "Offline source and evidence review"
+      ],
+      "expected": "Require complete topology, alias, propagation and mount lifetime proof.",
+      "observed": "Source review complete. DisjointOnly supplies lexical evidence only. Independent backing, external peers and mutation confinement are unverified.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_WP01_ENGINEERING_CONTRACT.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Azure operations and mutations, registry publications and Docker runs were zero.",
+      "next_action": "Request owner approval of the exact proposal and identity decision before any runtime work. Assess independent isolation evidence offline.",
+      "rest": []
+    },
+    {
+      "gate_id": "WP09_G2",
+      "attempt": 1,
+      "started_at_utc": "2026-11-29T04:16:50Z",
+      "ended_at_utc": "2026-11-29T04:18:54Z",
+      "status": "PASS",
+      "source_commit": "e104688d89afaad2085fb6a73902e693a6e8a2a6",
+      "environment": "local",
+      "objective": "Draft an exact-lab governance amendment",
+      "commands_or_test_ids": [
+        "Offline source and evidence review"
+      ],
+      "expected": "Preserve the governing rule while documenting a deterministic proposed predicate.",
+      "observed": "Proposed only. Lab ordinal decision remains open and independent proof remains blocked.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_WP01_ENGINEERING_CONTRACT.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Azure operations and mutations, registry publications and Docker runs were zero.",
+      "next_action": "Request owner approval of the exact proposal and identity decision before any runtime work. Assess independent isolation evidence offline.",
+      "rest": []
+    },
+    {
+      "gate_id": "WP09_G3",
+      "attempt": 1,
+      "started_at_utc": "2026-11-29T04:16:50Z",
+      "ended_at_utc": "2026-11-29T04:18:54Z",
+      "status": "PASS",
+      "source_commit": "e104688d89afaad2085fb6a73902e693a6e8a2a6",
+      "environment": "local",
+      "objective": "Specify future implementation and qualification",
+      "commands_or_test_ids": [
+        "Offline source and evidence review"
+      ],
+      "expected": "Define exact source and runtime test paths, image provenance, lab acceptance and rollback.",
+      "observed": "Plan documented. Runtime implementation and qualification were not run.",
+      "exit_codes": {},
+      "test_counts": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_WP01_ENGINEERING_CONTRACT.md"
+      ],
+      "changed_files": [],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Azure operations and mutations, registry publications and Docker runs were zero.",
+      "next_action": "Request owner approval of the exact proposal and identity decision before any runtime work. Assess independent isolation evidence offline.",
+      "rest": []
+    },
+    {
+      "gate_id": "WP09_G4",
+      "attempt": 1,
+      "started_at_utc": "2026-11-29T04:16:50Z",
+      "ended_at_utc": "2026-11-29T04:18:54Z",
+      "status": "PASS",
+      "source_commit": "e104688d89afaad2085fb6a73902e693a6e8a2a6",
+      "environment": "local",
+      "objective": "Validate and record the governance review",
+      "commands_or_test_ids": [
+        "python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q",
+        "UTF-8/LF/no BOM, exact paths, prior evidence preservation, git diff --check"
+      ],
+      "expected": "Preserve prior evidence and verify the focused offline diff.",
+      "observed": "Eight receipt tests passed with zero failed or skipped. UTF-8/LF/no BOM, history preservation, exact paths and git diff --check passed. PUBLIC_RUNTIME_VERIFIED=False. liveAttemptReady=false.",
+      "exit_codes": {
+        "receipt_schema": 0,
+        "diff_encoding": 0
+      },
+      "test_counts": {
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_WP01_ENGINEERING_CONTRACT.md"
+      ],
+      "changed_files": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_WP01_ENGINEERING_CONTRACT.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_GATES.json",
+        "tests/runtime/release_1_15/test_recovery_gate_receipts.py"
+      ],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Azure operations and mutations, registry publications and Docker runs were zero.",
+      "next_action": "Request owner approval of the exact proposal and identity decision before any runtime work. Assess independent isolation evidence offline.",
+      "rest": []
     }
   ]
 }
