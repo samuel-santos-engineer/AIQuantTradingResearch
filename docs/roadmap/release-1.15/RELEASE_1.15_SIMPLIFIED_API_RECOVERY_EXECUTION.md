@@ -1696,3 +1696,19 @@ The real Linux tests matched the full diagnostic response for both instruments. 
 The tested Worker and publish-context Worker had the same SHA-256. The owned OCI archive independently verified the descriptor bytes and exact packaged Worker DLL. The build used the tracked Dockerfile/bootstrap, cached pinned base, no restore, no pull and network-disabled build instructions. The owned containers, archive and context were removed. The local image and synthetic driver were retained. Driver SHA-256 is `febc4be71e3c49286c88486ce4d694513acdec529aaa785f139d3886bd22fd09`.
 
 Decision. Separately approve exact-image publication. A later parallel-lab check must match a fresh challenge and the qualified build tuple before accepting the reason. Azure behavior and whole-container identity remain unverified. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Source-bound authenticated diagnostic image publication
+
+PASS from 2026-11-29T03:17:35.415481Z through 2026-11-29T03:17:48.183063Z. Published exactly one tag, `ghcr.io/samuel-santos-engineer/aiquanttradingresearch:r115-build-diagnostic-api-f86216824172`, from the locally qualified source `f8621682417291b11f5d7d1752684cc8deb57a80`. The tag preflight found no existing reference. Local image identity, revision, platform, service user and exposed port matched the qualified candidate.
+
+| Registry readback | Digest |
+| --- | --- |
+| OCI index bytes | `sha256:490b4028d3e46d3db6efe0826712fc2848bd7131540f8af5e73b23cc06ac64f9` |
+| Linux/amd64 child bytes | `sha256:af9a175737c847a86b801528160ed2123459d9381cd289caad9941b35ad46684` |
+| Config descriptor in the verified child | `sha256:51c417a3b15aee0ac0b030e4c69d424d1dab333b8a3705d364bfb23f75f73840` |
+
+The registry index and child byte hashes matched the local OCI records. The child referenced the locally verified config digest. The registry config blob was outside this readback.
+
+The locally verified Worker tuple is revision `f8621682417291b11f5d7d1752684cc8deb57a80` and module ID `1474ac0d-9279-4e82-96c8-a15f74f9c23a`. Use the exact candidate child for any separately approved temporary parallel-lab experiment, after rechecking quota and the rollback image. Use the dedicated existing lab key only in memory under authorization. Accept a storage reason only from an exact bounded DTO with a fresh matched challenge and the expected revision and module ID. Restore the verified baseline after the experiment and check readback and health.
+
+Registry publications. 1. Azure operations and mutations. 0. The responding Azure build and storage reason remain unverified. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
