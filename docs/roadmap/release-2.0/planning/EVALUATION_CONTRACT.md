@@ -1,5 +1,8 @@
 # Release 2.0 WP01 evaluation contract
 
+> **Architecture transition (effective upon merge):** The frozen synthetic experiment and historical evidence remain intact as Stage A. Stage B uses shared historical data, offline OHLC-only ML predictions and Release 1.17 financial simulation. Separate Azure promotion is superseded by consolidated acceptance; local Linux qualification remains required. See [unified architecture](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/governance/QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md) and [implementation roadmap](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/docs/roadmap/QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md). No deployment or other PR merge is authorized.
+
+
 Proposed freeze for owner acceptance under [issue #481](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/issues/481). Experiment ID `aiq-synthetic-direction-v1`. This contract selects one candidate and fixes the protocol before the holdout is evaluated. See [implementation authority](IMPLEMENTATION_AUTHORITY.md) for the separate gates.
 
 ## Hypothesis and source
