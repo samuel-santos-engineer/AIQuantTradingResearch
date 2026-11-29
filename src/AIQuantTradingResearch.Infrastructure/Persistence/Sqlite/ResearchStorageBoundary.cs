@@ -74,25 +74,21 @@ public static class ResearchStorageBoundary
     private static readonly string[] AzureMarkers = ["WEBSITE_INSTANCE_ID", "WEBSITE_SITE_NAME", "WEBSITE_HOSTNAME", "WEBSITE_ROLE_INSTANCE_ID"];
     internal const string StagingScope = "azure-f1-staging-ephemeral";
     internal const string StagingDirectory = "/tmp/aiq-research";
-    // Explicit lab opt-in and consistent App Service metadata are configuration checks.
-    // The operator still verifies the actual target, platform ingress and plan before deployment.
-    public static bool HasEphemeralStagingIdentity(Func<string, string?> setting)
-    {
-        var name = setting("WEBSITE_SITE_NAME");
-        return setting("AIQ_RESEARCH_STORAGE_SCOPE") == StagingScope &&
-            setting("AIQ_RESEARCH_ALLOW_NON_DURABLE_STAGING") == "1" &&
-            name is { Length: >= 2 and <= 60 } && char.IsAsciiLetterOrDigit(name[0]) &&
-            char.IsAsciiLetterOrDigit(name[^1]) &&
-            name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-') &&
-            setting("WEBSITE_HOSTNAME") == name + ".azurewebsites.net" &&
-            !string.IsNullOrWhiteSpace(setting("WEBSITE_INSTANCE_ID"));
-    }
+    private const string StagingSite = "aiqr115researchstagingwus27f5eabb5";
+
+    // The effective WP09 exception names one staging site and role instance0.
+    public static bool HasEphemeralStagingIdentity(Func<string, string?> setting) =>
+        setting("AIQ_RESEARCH_STORAGE_SCOPE") == StagingScope &&
+        setting("AIQ_RESEARCH_ALLOW_NON_DURABLE_STAGING") == "1" &&
+        setting("WEBSITE_SITE_NAME") == StagingSite &&
+        setting("WEBSITE_HOSTNAME") == StagingSite + ".azurewebsites.net" &&
+        !string.IsNullOrWhiteSpace(setting("WEBSITE_INSTANCE_ID")) &&
+        setting("WEBSITE_ROLE_INSTANCE_ID") == "0";
 
     internal static bool ValidateHost(Func<string, string?> setting)
     {
         var scope = setting("AIQ_RESEARCH_STORAGE_SCOPE");
         var optIn = setting("AIQ_RESEARCH_ALLOW_NON_DURABLE_STAGING");
-        // The role instance ID is platform metadata, with no guaranteed zero ordinal.
         if (HasEphemeralStagingIdentity(setting) &&
             setting("WEBSITES_ENABLE_APP_SERVICE_STORAGE") == "false" &&
             setting("AIQ_RESEARCH_EXPECTED_MOUNT_PATH") == "/") return true;

@@ -204,6 +204,7 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
         ["WEBSITE_SITE_NAME"] = "aiqr115researchstagingwus27f5eabb5",
         ["WEBSITE_HOSTNAME"] = "aiqr115researchstagingwus27f5eabb5.azurewebsites.net",
         ["WEBSITE_INSTANCE_ID"] = "offline-instance",
+        ["WEBSITE_ROLE_INSTANCE_ID"] = "0",
         ["AIQ_RESEARCH_PLATFORM_HTTPS_ONLY"] = "1", ["AIQ_RESEARCH_BIND_ADDRESS"] = "0.0.0.0"
     };
     [Theory]
@@ -290,11 +291,19 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
     [InlineData("WEBSITE_SITE_NAME", "other")]
     [InlineData("WEBSITE_HOSTNAME", "other.azurewebsites.net")]
     [InlineData("WEBSITE_INSTANCE_ID", "")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", null)]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "1")]
+    [InlineData("WEBSITE_ROLE_INSTANCE_ID", "opaque-platform-id")]
     [InlineData("AIQ_RESEARCH_PLATFORM_HTTPS_ONLY", "0")]
     [InlineData("AIQ_RESEARCH_BIND_ADDRESS", "127.0.0.1")]
-    public void PlatformBackendRejectsUnknownOrIncompleteConfiguration(string name, string value)
+    public void PlatformBackendRejectsUnknownOrIncompleteConfiguration(string name, string? value)
     {
-        var settings = PlatformSettings(); settings[name] = value;
+        var settings = PlatformSettings();
+        if (value is null)
+            settings.Remove(name);
+        else
+            settings[name] = value;
         Assert.Throws<ArgumentException>(() => ResearchSnapshotTransport.FromSettings(k => settings.GetValueOrDefault(k)));
     }
     [Fact] public void DefaultTransportRequiresPrivateCertificateAndNeverEnablesHttpImplicitly()
@@ -305,14 +314,14 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
     }
     [Theory]
     [InlineData("aiqr115researchstagingwus27f5eabb5", "aiqr115researchstagingwus27f5eabb5.azurewebsites.net", true)]
-    [InlineData("aiqr115-parallel-lab-wus2-7f5eabb5", "aiqr115-parallel-lab-wus2-7f5eabb5.azurewebsites.net", true)]
+    [InlineData("aiqr115-parallel-lab-wus2-7f5eabb5", "aiqr115-parallel-lab-wus2-7f5eabb5.azurewebsites.net", false)]
     [InlineData("aiqr115researchstagingwus27f5eabb5", "aiqr115-parallel-lab-wus2-7f5eabb5.azurewebsites.net", false)]
     [InlineData("aiqr115-parallel-lab-wus2-7f5eabb5", "aiqr115researchstagingwus27f5eabb5.azurewebsites.net", false)]
-    [InlineData("another-authorized-lab", "another-authorized-lab.azurewebsites.net", true)]
+    [InlineData("another-authorized-lab", "another-authorized-lab.azurewebsites.net", false)]
     [InlineData("bad.name", "bad.name.azurewebsites.net", false)]
     [InlineData("-invalid", "-invalid.azurewebsites.net", false)]
     [InlineData("another-authorized-lab", "another-authorized-lab.azurewebsites.net.example.test", false)]
-    public void PlatformTransportRequiresConsistentAzureLabMetadata(string siteName, string hostname, bool accepted)
+    public void PlatformTransportRequiresExactStagingSiteAndHostname(string siteName, string hostname, bool accepted)
     {
         var settings = PlatformSettings();
         settings["WEBSITE_SITE_NAME"] = siteName;
