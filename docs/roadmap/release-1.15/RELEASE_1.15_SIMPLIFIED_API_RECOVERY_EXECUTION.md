@@ -1797,3 +1797,26 @@ The index and Linux manifest byte hashes matched the locally verified OCI archiv
 A later temporary parallel-lab test requires separate approval for the exact candidate, fresh quota and rollback verification, and in-memory use of the existing dedicated key. Accept the two finite v2 propagation fields only after validating the fresh challenge and the expected Worker revision `32aa1963cd007f9efcfd3a106bad4fa24e1cf6a5` and module ID `e515c1c8-3f3a-4e8f-85cc-9a7254aeb3c5`. Restore and verify the baseline after observations. `Disjoint` would describe only the first rejected row and does not authorize a guard change.
 
 Registry publications. 1. Azure operations and mutations. 0. The live kind and relationship remain unknown. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
+
+## Temporary parallel-lab propagation diagnostic v2 result
+
+Diagnostic PASS on the exact parallel lab `aiqr115-parallel-lab-wus2-7f5eabb5` from 2026-11-29T03:44:41.242687Z through 2026-11-29T03:46:15.220926Z. Verified the existing West US 2 Linux F1 app, HTTPS-only, blank startup, runtime options, Information logging, exact rollback and dedicated key channel in memory. Counters before apply were 0/15 stop requests, 0/3,600,000 daily CPU ms and 0/180,000 short CPU ms. No post-test quota read occurred. Two immutable registry reads matched the exact candidate and rollback manifest bytes and verified config descriptors.
+
+One image-only PATCH returned HTTP 200 at 2026-11-29T03:44:53.047641Z. ARM readback matched `sha256:74aa7a7f50497614082b73b9fee270eb97ce80094d441c4d1ac4d4dc4d7f1527`. The v2 receiver verified the exact revision `32aa1963cd007f9efcfd3a106bad4fa24e1cf6a5` and module ID `e515c1c8-3f3a-4e8f-85cc-9a7254aeb3c5` and a fresh distinct challenge per instrument. The first candidate health request was at 60 seconds within the 180-second budget.
+
+| Observation | UTC request start | Result |
+| --- | --- | --- |
+| Candidate /health | 2026-11-29T03:45:53.047777Z | HTTP 200 literal Alive, TLS verified |
+| Authenticated BTC/USD v2 diagnostic | 2026-11-29T03:45:53.895642Z | HTTP 200 diagnostic DTO. Worker tuple and challenge matched. STORAGE_UNAVAILABLE, MountPropagation, Master, Disjoint. |
+| Authenticated ETH/USD v2 diagnostic | 2026-11-29T03:45:54.779524Z | HTTP 200 diagnostic DTO. Worker tuple and challenge matched. STORAGE_UNAVAILABLE, MountPropagation, Master, Disjoint. |
+| Post-restore /health | 2026-11-29T03:46:13.729978Z | HTTP 200 literal Alive |
+
+The responding Worker rejected its first encountered propagation row. The marker class was `Master`, and the decoded row path was lexically disjoint from the private storage path. This result provides no classification for later rows. It neither establishes namespace isolation nor permits an exception to the current guard. HTTP 200 describes delivery of the diagnostic envelope. No dataset payload, credential, challenge, mount path, mount ID or raw mountinfo was retained. The running OCI digest remains unattested.
+
+One restore PATCH returned 200 at 2026-11-29T03:45:56.241752Z and exact config readback matched `sha256:c2af291918c20c28a3c9422f9c5b065bcf087ba3879f81757c8249fd7da8d17c`. One health request against the restored baseline returned Alive. Immediate compare and readback guarded both writes. Atomic conditional-write support was not verified. No explicit restart, settings change, key rotation, SCM read, provider request, data import, registry publication or other app operation occurred.
+
+Operation count excluding token acquisition. Ten management reads including one in-memory lab key-channel read, two image-only PATCHes, one candidate health GET, two authenticated diagnostic POSTs, one post-restore health GET and two GHCR reads.
+
+Offline verification passed eleven strict v2 receiver checks, seven temporary orchestration checks and eight receipt-schema tests. UTF-8/LF and diff checks passed.
+
+Decision. A disjoint first row is evidence for narrowing the next investigation. Before considering a guard change, separately qualify a finite aggregate over all propagation rows in the already bounded mount table. Distinguish private-path-related markers, disjoint-only markers and unverified evidence without emitting paths or raw records. Review the storage contract before changing any allowlist. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
