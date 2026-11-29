@@ -3927,6 +3927,46 @@
       "rollback_state": "Azure operations and mutations, registry publications and Docker runs were zero.",
       "next_action": "Request owner approval of the exact proposal and identity decision before any runtime work. Assess independent isolation evidence offline.",
       "rest": []
+    },
+    {
+      "gate_id": "WP09_G1",
+      "attempt": 2,
+      "started_at_utc": "2026-11-29T04:22:54Z",
+      "ended_at_utc": "2026-11-29T04:22:54Z",
+      "status": "BLOCKED",
+      "source_commit": "feb19101268752b59d539e40c71396a5a5dca22e",
+      "environment": "local",
+      "objective": "Assess independent platform isolation and pathname-binding feasibility.",
+      "commands_or_test_ids": [
+        "Source and public documentation review",
+        "python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q",
+        "git diff --check and byte-level append and encoding validation"
+      ],
+      "expected": "Establish evidence capable of closing the WP09 isolation gate.",
+      "observed": "BLOCKED: public App Service guidance supplies no target-specific backing, external propagation or lifetime confinement assurance. Current SQLite, lock and witness operations remain pathname-based. No runtime or Azure qualification.",
+      "exit_codes": {
+        "receipt_schema": 0,
+        "diff_encoding": 0
+      },
+      "test_counts": {
+        "passed": 8,
+        "failed": 0,
+        "skipped": 0
+      },
+      "evidence_paths": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_WP01_ENGINEERING_CONTRACT.md"
+      ],
+      "changed_files": [
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_EXECUTION.md",
+        "docs/roadmap/release-1.15/RELEASE_1.15_SIMPLIFIED_API_RECOVERY_GATES.json"
+      ],
+      "mutations": {
+        "azure": 0
+      },
+      "rollback_state": "Azure operations and mutations, registry publications and Docker runs were zero.",
+      "next_action": "Require trustworthy target-specific platform isolation evidence before reconsidering. Retain the active guard and role instance0 pending explicit resolution.",
+      "rest": []
     }
   ]
 }
