@@ -25,6 +25,7 @@ public static partial class ResearchSnapshotJson
     private static partial Regex SchemaPattern();
     public const int RequestLimit = 4096;
     public const string DiagnosticSchema = "aiq-research-diagnostic/1";
+    public const string PropagationDiagnosticSchema = "aiq-research-diagnostic/2";
     public const int ResponseLimit = 4194304;
     public static readonly string[] Collections = ["candles", "analytics", "classifications", "events", "researchUnavailableIntervals", "marketDataGapIntervals"];
     public static bool Counter(string? value, bool positive = false) => value is not null &&
@@ -54,13 +55,13 @@ public static partial class ResearchSnapshotJson
             var e = doc.RootElement;
             if (allowDiagnostic && e.ValueKind == JsonValueKind.Object &&
                 e.TryGetProperty("schemaVersion", out var version) && version.ValueKind == JsonValueKind.String &&
-                version.GetString() == DiagnosticSchema)
+                version.GetString() is (DiagnosticSchema or PropagationDiagnosticSchema) and { } diagnosticSchema)
             {
                 Exact(e, "schemaVersion", "instrument", "requestEpoch", "challenge");
                 var challenge = Text(e, "challenge");
                 if (challenge.Length != 32 || !challenge.All(char.IsAsciiHexDigitLower))
                     throw new ResearchSnapshotException("MALFORMED_REQUEST");
-                return (new(DiagnosticSchema, Instrument(e), Epoch(e), null), challenge);
+                return (new(diagnosticSchema, Instrument(e), Epoch(e), null), challenge);
             }
             Exact(e, "schemaVersion", "instrument", "requestEpoch", "knownIdentity");
             var schema = Text(e, "schemaVersion"); if (!Schema(schema)) throw new ResearchSnapshotException("UNSUPPORTED_SCHEMA");

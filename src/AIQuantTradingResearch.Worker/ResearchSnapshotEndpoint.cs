@@ -43,7 +43,7 @@ public static class ResearchSnapshotEndpoint
 
     private static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate,
         int port, IPAddress? listenAddress, ResearchSnapshotTransport? transport, StorageQualification storageQualification,
-        string? storageRejectionReason = null)
+        string? storageRejectionReason = null, ResearchStorageBoundary.PropagationObservation? propagation = null)
     {
         var platformHttp = transport?.PlatformHttp == true;
         if (platformHttp && !IPAddress.Any.Equals(listenAddress)) throw new ArgumentException("Research configuration unavailable.");
@@ -96,7 +96,7 @@ public static class ResearchSnapshotEndpoint
                 if (requestDto.Challenge is { } challenge)
                 {
                     await WriteDiagnostic(context, parsed, challenge, storageQualification, source is not null,
-                        storageRejectionReason, deadline.Token);
+                        storageRejectionReason, propagation, deadline.Token);
                     return;
                 }
                 if (storageQualification == StorageQualification.Rejected)
@@ -135,7 +135,8 @@ public static class ResearchSnapshotEndpoint
     };
 
     private static async Task WriteDiagnostic(HttpContext context, ResearchSnapshotRequest request, string challenge,
-        StorageQualification qualification, bool sourcePresent, string? rejectionReason, CancellationToken token)
+        StorageQualification qualification, bool sourcePresent, string? rejectionReason,
+        ResearchStorageBoundary.PropagationObservation? propagation, CancellationToken token)
     {
         var assembly = typeof(ResearchSnapshotEndpoint).Assembly;
         var info = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
@@ -151,12 +152,17 @@ public static class ResearchSnapshotEndpoint
             StorageQualification.Qualified => sourcePresent ? "SOURCE_PRESENT" : "DATASET_NOT_READY",
             _ => "NOT_OBSERVED"
         };
+        var reason = qualification == StorageQualification.Rejected ? FixedStorageReason(rejectionReason) : null;
+        var storage = ResearchSnapshotTransformer.Map(("outcome", outcome), ("reason", reason));
+        if (request.SchemaVersion == ResearchSnapshotJson.PropagationDiagnosticSchema)
+            storage["propagation"] = reason == "MountPropagation" && propagation is not null
+                ? ResearchSnapshotTransformer.Map(("kind", propagation.Kind.ToString()), ("relationship", propagation.Relationship.ToString()))
+                : null;
         var body = ResearchSnapshotJson.Serialize(ResearchSnapshotTransformer.Map(
-            ("schemaVersion", ResearchSnapshotJson.DiagnosticSchema), ("type", "startupDiagnostic"),
+            ("schemaVersion", request.SchemaVersion), ("type", "startupDiagnostic"),
             ("instrument", request.Instrument), ("requestEpoch", request.RequestEpoch), ("challenge", challenge),
             ("build", ResearchSnapshotTransformer.Map(("revision", revision), ("moduleVersionId", module.ToString("D")))),
-            ("storage", ResearchSnapshotTransformer.Map(("outcome", outcome),
-                ("reason", qualification == StorageQualification.Rejected ? FixedStorageReason(rejectionReason) : null)))));
+            ("storage", storage)));
         if (body.Length > DiagnosticResponseLimit) throw new ResearchSnapshotException("RESPONSE_TOO_LARGE");
 
         token.ThrowIfCancellationRequested();
@@ -190,20 +196,22 @@ public static class ResearchSnapshotEndpoint
     /// <summary>Missing state stays missing; operator initialization/restart is separate.</summary>
     public static SqliteResearchStateStore? OpenExistingStore(string directory) => OpenExistingStore(directory, null);
 
-    private static SqliteResearchStateStore? OpenExistingStore(string directory, Action<string>? report)
+    private static SqliteResearchStateStore? OpenExistingStore(string directory, Action<string>? report,
+        Action<ResearchStorageBoundary.PropagationObservation>? reportPropagation = null)
     {
         if (string.IsNullOrWhiteSpace(directory) || !Path.IsPathFullyQualified(directory)) throw new ArgumentException("Research configuration unavailable.");
         if (report is null) ResearchStorageBoundary.ValidateServiceDirectory(directory);
-        else ResearchStorageBoundary.ValidateServiceDirectory(directory, reason => report(reason.ToString()));
+        else ResearchStorageBoundary.ValidateServiceDirectory(directory, reason => report(reason.ToString()), reportPropagation);
         report?.Invoke("StateOpen");
         try { _ = File.GetAttributes(Path.Combine(directory, "research.sqlite")); }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         return new SqliteResearchStateStore(directory, true);
     }
-    private static SqliteResearchStateStore? OpenValidatedServingStore(string directory, Action<string> report)
+    private static SqliteResearchStateStore? OpenValidatedServingStore(string directory, Action<string> report,
+        Action<ResearchStorageBoundary.PropagationObservation> reportPropagation)
     {
-        var store = OpenExistingStore(directory, report);
+        var store = OpenExistingStore(directory, report, reportPropagation);
         report("StateValidation");
         try
         {
@@ -246,9 +254,11 @@ public static class ResearchSnapshotEndpoint
             SqliteResearchStateStore? servingStore;
             StorageQualification storageQualification;
             var rejectionReason = "Unclassified";
+            ResearchStorageBoundary.PropagationObservation? propagation = null;
             try
             {
-                servingStore = OpenValidatedServingStore(directory, reason => rejectionReason = reason);
+                servingStore = OpenValidatedServingStore(directory, reason => rejectionReason = reason,
+                    observation => propagation = observation);
                 storageQualification = StorageQualification.Qualified;
             }
             catch (Exception error) when (transport.PlatformHttp &&
@@ -273,7 +283,7 @@ public static class ResearchSnapshotEndpoint
                     port is < 1 or > 65535))
                 throw new ArgumentException("Research configuration unavailable.");
             await using var app = Create(store is null ? null : new ResearchSnapshotSource(store), key, certificate, port, IPAddress.Parse(addressText),
-                transport, storageQualification, rejectionReason);
+                transport, storageQualification, rejectionReason, propagation);
             await app.StartAsync();
             await BeginStage("SERVING");
             await diagnostics.WriteLineAsync("Research snapshot listener started.");

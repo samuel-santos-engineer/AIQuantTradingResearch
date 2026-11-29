@@ -163,6 +163,30 @@ public sealed class ResearchStorageBoundaryTests
         Assert.Empty(reasons);
     }
 
+    [Theory]
+    [InlineData("/", "shared:7", ResearchStorageBoundary.PropagationKind.Shared, ResearchStorageBoundary.MountRelationship.Root)]
+    [InlineData("/tmp", "master:9", ResearchStorageBoundary.PropagationKind.Master, ResearchStorageBoundary.MountRelationship.Ancestor)]
+    [InlineData("/tmp/aiq-research", "shared:7 master:9", ResearchStorageBoundary.PropagationKind.SharedAndMaster, ResearchStorageBoundary.MountRelationship.PrivatePath)]
+    [InlineData("/tmp/aiq-research/nested", "shared:7", ResearchStorageBoundary.PropagationKind.Shared, ResearchStorageBoundary.MountRelationship.Descendant)]
+    [InlineData("/tmp/aiq-research-other", "shared:7", ResearchStorageBoundary.PropagationKind.Shared, ResearchStorageBoundary.MountRelationship.Disjoint)]
+    [InlineData("/unrelated", "master:0", ResearchStorageBoundary.PropagationKind.Unverified, ResearchStorageBoundary.MountRelationship.Disjoint)]
+    [InlineData("/unrelated", "shared:7 shared:8", ResearchStorageBoundary.PropagationKind.Unverified, ResearchStorageBoundary.MountRelationship.Disjoint)]
+    [InlineData("/tmp/../unrelated", "master:7", ResearchStorageBoundary.PropagationKind.Master, ResearchStorageBoundary.MountRelationship.Unverified)]
+    [InlineData("/tmp//unrelated", "master:7", ResearchStorageBoundary.PropagationKind.Master, ResearchStorageBoundary.MountRelationship.Unverified)]
+    public void MountPropagationReportsOnlyTheFirstRejectedRow(string mountPath, string propagation,
+        ResearchStorageBoundary.PropagationKind kind, ResearchStorageBoundary.MountRelationship relationship)
+    {
+        var reasons = new List<ResearchStorageBoundary.Rejection>();
+        var details = new List<ResearchStorageBoundary.PropagationObservation>();
+        Assert.Throws<ResearchUnavailableException>(() => ResearchStorageBoundary.ValidateLinux(
+            ResearchStorageBoundary.StagingDirectory,
+            ["1 0 0:1 / / rw - overlay overlay rw", $"2 1 0:2 / {mountPath} rw {propagation} - tmpfs none rw",
+                "3 1 0:3 / /tmp/aiq-research/second rw master:5 - tmpfs none rw"],
+            Uid, "/", true, reasons.Add, details.Add));
+        Assert.Equal(ResearchStorageBoundary.Rejection.MountPropagation, Assert.Single(reasons));
+        Assert.Equal(new ResearchStorageBoundary.PropagationObservation(kind, relationship), Assert.Single(details));
+    }
+
     [Fact] public void StagingRejectsMissingEvidenceWrongUidAndMountedDatabaseFile()
     {
         var root = new[] { "1 0 0:1 / / rw - overlay overlay rw" };

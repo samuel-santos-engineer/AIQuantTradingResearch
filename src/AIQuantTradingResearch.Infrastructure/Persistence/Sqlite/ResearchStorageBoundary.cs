@@ -18,6 +18,11 @@ public static class ResearchStorageBoundary
         PrivateDirectory
     }
 
+    public enum PropagationKind { Unverified, Shared, Master, SharedAndMaster }
+    public enum MountRelationship { Unverified, Root, Ancestor, PrivatePath, Descendant, Disjoint }
+
+    public sealed record PropagationObservation(PropagationKind Kind, MountRelationship Relationship);
+
     /// <summary>Operator-only bounded probe; no SQLite, provider, secrets or public endpoint.</summary>
     public static IReadOnlyDictionary<string, bool> ProbeStaging()
     {
@@ -60,8 +65,8 @@ public static class ResearchStorageBoundary
     public static void ValidateServiceDirectory(string directory) => Validate(directory);
 
     /// <summary>Report a fixed rejection category when directory qualification fails.</summary>
-    public static void ValidateServiceDirectory(string directory, Action<Rejection> report) =>
-        Validate(directory, report);
+    public static void ValidateServiceDirectory(string directory, Action<Rejection> report,
+        Action<PropagationObservation>? reportPropagation = null) => Validate(directory, report, reportPropagation);
 
     private static readonly string[] AzureMarkers = ["WEBSITE_INSTANCE_ID", "WEBSITE_SITE_NAME", "WEBSITE_HOSTNAME", "WEBSITE_ROLE_INSTANCE_ID"];
     internal const string StagingScope = "azure-f1-staging-ephemeral";
@@ -95,7 +100,8 @@ public static class ResearchStorageBoundary
             throw new ResearchUnavailableException();
         return false;
     }
-    internal static void Validate(string directory, Action<Rejection>? report = null)
+    internal static void Validate(string directory, Action<Rejection>? report = null,
+        Action<PropagationObservation>? reportPropagation = null)
     {
         bool staging;
         try { staging = ValidateHost(Environment.GetEnvironmentVariable); }
@@ -118,7 +124,7 @@ public static class ResearchStorageBoundary
             var lines = File.ReadLines("/proc/self/mountinfo").Take(4097).ToArray();
             if (lines.Length > 4096) throw Reject(report, failure);
             _ = ValidateLinux(full, lines, File.ReadAllText("/proc/self/status"),
-                Environment.GetEnvironmentVariable("AIQ_RESEARCH_EXPECTED_MOUNT_PATH"), staging, report);
+                Environment.GetEnvironmentVariable("AIQ_RESEARCH_EXPECTED_MOUNT_PATH"), staging, report, reportPropagation);
             if (staging)
             {
                 failure = Rejection.PrivateDirectory;
@@ -174,7 +180,7 @@ public static class ResearchStorageBoundary
 
     internal sealed record Mount(string Device, string Root, string Path, string FileSystem, bool Writable);
     internal static Mount ValidateLinux(string directory, IEnumerable<string> lines, string status, string? expectedMount,
-        bool stagingEphemeral = false, Action<Rejection>? report = null)
+        bool stagingEphemeral = false, Action<Rejection>? report = null, Action<PropagationObservation>? reportPropagation = null)
     {
         ValidateLinuxUid(status);
         if (stagingEphemeral && (directory != StagingDirectory || expectedMount != "/"))
@@ -191,7 +197,10 @@ public static class ResearchStorageBoundary
                 throw Reject(report, Rejection.KernelEvidence);
             var path = Decode(left[4]); var root = Decode(left[3]);
             if (stagingEphemeral && left.Skip(6).Any(x => x.StartsWith("shared:", StringComparison.Ordinal) || x.StartsWith("master:", StringComparison.Ordinal)))
+            {
+                reportPropagation?.Invoke(ObservePropagation(left.AsSpan(6), path, directory));
                 throw Reject(report, Rejection.MountPropagation);
+            }
             if (stagingEphemeral && path.StartsWith(directory + "/", StringComparison.Ordinal))
                 throw Reject(report, Rejection.NestedPrivateMount);
             if (!path.StartsWith('/') || !root.StartsWith('/')) throw Reject(report, Rejection.KernelEvidence);
@@ -209,6 +218,41 @@ public static class ResearchStorageBoundary
             expectedMount is not null && expectedMount != mount.Path) throw Reject(report, Rejection.RootMountIdentity);
         return mount;
     }
+    private static PropagationObservation ObservePropagation(ReadOnlySpan<string> fields, string path, string directory)
+    {
+        var shared = false;
+        var master = false;
+        var valid = true;
+        foreach (var field in fields)
+        {
+            var isShared = field.StartsWith("shared:", StringComparison.Ordinal);
+            if (!isShared && !field.StartsWith("master:", StringComparison.Ordinal)) continue;
+            var value = field.AsSpan(7);
+            if (value.Length is < 1 or > 10 || !uint.TryParse(value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var group) || group == 0 || (isShared ? shared : master))
+                valid = false;
+            if (isShared) shared = true;
+            else master = true;
+        }
+        var kind = !valid ? PropagationKind.Unverified : (shared, master) switch
+        {
+            (true, true) => PropagationKind.SharedAndMaster,
+            (true, false) => PropagationKind.Shared,
+            (false, true) => PropagationKind.Master,
+            _ => PropagationKind.Unverified
+        };
+
+        // Report only the lexical relationship in this one kernel row.
+        if (path == "/") return new(kind, MountRelationship.Root);
+        if (!path.StartsWith('/') || path.Any(c => c is < '!' or > '~' || c == '\\') ||
+            path[1..].Split('/').Any(segment => segment is "" or "." or ".."))
+            return new(kind, MountRelationship.Unverified);
+        if (path == directory) return new(kind, MountRelationship.PrivatePath);
+        if (directory.StartsWith(path + "/", StringComparison.Ordinal)) return new(kind, MountRelationship.Ancestor);
+        if (path.StartsWith(directory + "/", StringComparison.Ordinal)) return new(kind, MountRelationship.Descendant);
+        return new(kind, MountRelationship.Disjoint);
+    }
+
     private static string Decode(string value) => value.Replace("\\040", " ", StringComparison.Ordinal)
         .Replace("\\011", "\t", StringComparison.Ordinal).Replace("\\012", "\n", StringComparison.Ordinal)
         .Replace("\\134", "\\", StringComparison.Ordinal);

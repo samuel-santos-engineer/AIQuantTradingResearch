@@ -80,17 +80,19 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
             "Research snapshot service unavailable. stage=CONFIGURATION" + Environment.NewLine, diagnostics.ToString());
     }
 
-    [Fact]
-    public async Task OptInDiagnosticCorrelatesTheExecutingWorkerWithoutChangingNormalSnapshots()
+    [Theory]
+    [InlineData(ResearchSnapshotJson.DiagnosticSchema)]
+    [InlineData(ResearchSnapshotJson.PropagationDiagnosticSchema)]
+    public async Task OptInDiagnosticCorrelatesTheExecutingWorkerWithoutChangingNormalSnapshots(string schema)
     {
         using var cert = Certificate();
         await using var app = ResearchSnapshotEndpoint.Create(null, Key, cert);
         await app.StartAsync();
         using var client = Client(app.Urls.Single(), cert);
         const string challenge = "36d8b432f8be4e51a3944d9a34bba2e8";
-        static StringContent Diagnostic(string challenge) => new(JsonSerializer.Serialize(new
+        StringContent Diagnostic(string challenge) => new(JsonSerializer.Serialize(new
         {
-            schemaVersion = ResearchSnapshotJson.DiagnosticSchema, instrument = "ETH/USD", requestEpoch = "37", challenge
+            schemaVersion = schema, instrument = "ETH/USD", requestEpoch = "37", challenge
         }), Encoding.UTF8, "application/json");
 
         using var denied = await client.PostAsync("/v1/research/snapshot", Diagnostic(challenge));
@@ -122,7 +124,7 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
             using var doc = ResearchSnapshotJson.Parse(payload);
             var body = doc.RootElement;
             ResearchSnapshotJson.Exact(body, "schemaVersion", "type", "instrument", "requestEpoch", "challenge", "build", "storage");
-            Assert.Equal(ResearchSnapshotJson.DiagnosticSchema, body.GetProperty("schemaVersion").GetString());
+            Assert.Equal(schema, body.GetProperty("schemaVersion").GetString());
             Assert.Equal("startupDiagnostic", body.GetProperty("type").GetString());
             Assert.Equal("ETH/USD", body.GetProperty("instrument").GetString());
             Assert.Equal("37", body.GetProperty("requestEpoch").GetString());
@@ -133,7 +135,12 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
             var moduleId = assembly.ManifestModule.ModuleVersionId.ToString("D");
             Assert.Equal(moduleId, build.GetProperty("moduleVersionId").GetString());
             var storage = body.GetProperty("storage");
-            ResearchSnapshotJson.Exact(storage, "outcome", "reason");
+            if (schema == ResearchSnapshotJson.PropagationDiagnosticSchema)
+            {
+                ResearchSnapshotJson.Exact(storage, "outcome", "reason", "propagation");
+                Assert.Equal(JsonValueKind.Null, storage.GetProperty("propagation").ValueKind);
+            }
+            else ResearchSnapshotJson.Exact(storage, "outcome", "reason");
             Assert.Equal("NOT_OBSERVED", storage.GetProperty("outcome").GetString());
             Assert.Equal(JsonValueKind.Null, storage.GetProperty("reason").ValueKind);
             await using var artifact = File.OpenRead(assembly.Location);
