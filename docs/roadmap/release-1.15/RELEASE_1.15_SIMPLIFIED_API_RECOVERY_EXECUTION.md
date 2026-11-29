@@ -1736,3 +1736,48 @@ Operation count excluding token acquisition. Ten management reads including the 
 Offline validation passed 12 strict build-diagnostic checks and seven temporary orchestration cases. Eight receipt tests and UTF-8/LF and diff checks passed. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
 
 Decision. Investigate the relationship between the propagating mount and the fixed private storage path before considering guard changes. The narrow proposed next step is a locally qualified, authenticated fixed classification of relationship and propagation kind, with no raw mountinfo, paths, identifiers or permissions changes. Any new live operation requires separate approval.
+
+## Mount propagation diagnostic v2 local qualification
+
+PASS locally for the fixed classifier and the versioned authenticated contract. The guard still rejects any existing `shared:` or `master:` marker before storage can open. On the first such rejected row, the Worker captures a fixed propagation kind and a lexical relationship to the configured private state path. Normal snapshots and diagnostic v1 keep their existing schemas. Only the explicit `aiq-research-diagnostic/2` request can receive the two fixed values, inside `storage.propagation`. The field is null for all other rejection reasons and outcomes and when details are unavailable. Authentication, request validation, challenge correlation, build tuple verification, no-store and the 1 KiB response cap apply as in v1.
+
+| Field | Finite values |
+| --- | --- |
+| `kind` | `Shared`, `Master`, `SharedAndMaster`, `Unverified` |
+| `relationship` | `Root`, `Ancestor`, `PrivatePath`, `Descendant`, `Disjoint`, `Unverified` |
+
+The classifier emits neither paths nor ID values. Noncanonical or unsafe lexical shapes and malformed or duplicate marker IDs map to `Unverified` for the affected field. `Disjoint` describes this first row's lexical path only. It cannot establish actual namespace isolation, rule out later propagation rows, or justify allowing a configuration. No guard exceptions, raw mount text, storage operation, or permission changes were added.
+
+| Test or verification | Passed | Exit |
+| --- | ---: | ---: |
+| .NET storage boundary, endpoint and initializer | 145 | 0 |
+| Python snapshot client | 36 | 0 |
+| Python chart | 56 | 0 |
+| Receipt schema | 8 | 0 |
+| Owned Linux/amd64 candidate cases | 15 | 0 |
+| Owned Linux/amd64 previous-image compatibility case | 1 | 0 |
+
+```powershell
+dotnet test tests/AIQuantTradingResearch.Infrastructure.Tests/AIQuantTradingResearch.Infrastructure.Tests.csproj -c Release --no-restore --filter 'FullyQualifiedName~ResearchStorageBoundaryTests|FullyQualifiedName~ResearchSnapshotEndpointTests|FullyQualifiedName~ResearchStateInitializationTests' --logger 'console;verbosity=detailed'
+python -B -m unittest discover -s python/presentation -p 'test_research_snapshot_client.py' -q
+& $projectVenvPython -B -m unittest discover -s python/presentation -p 'test_research_chart.py' -q
+python -B -m unittest tests.runtime.release_1_15.test_recovery_gate_receipts -q
+python -B qualify_propagation_scope.py 32aa1963cd007f9efcfd3a106bad4fa24e1cf6a5 aiq-r115-propagation:api-32aa1963cd00 e515c1c8-3f3a-4e8f-85cc-9a7254aeb3c5 candidate
+python -B qualify_propagation_scope.py f8621682417291b11f5d7d1752684cc8deb57a80 aiq-r115-build-diagnostic:api-f86216824172 1474ac0d-9279-4e82-96c8-a15f74f9c23a legacy
+```
+
+Nine synthetic mountinfo cases exercised the actual guard callback and still rejected. Cases covered root, ancestor, exact private path, descendant and prefix-collision disjoint mount, dual markers, malformed or duplicate marker IDs, and ambiguous paths. The Linux matrix verified both authenticated diagnostic schemas, full matched build and challenges, null propagation detail on non-propagation outcomes, unchanged ordinary REST behavior, and 401 non-disclosure. The previous image retained diagnostic v1 and returned its generic 400 for v2. No privileged fixture created live propagation, so the non-null classification was qualified through the real parser callback using synthetic mountinfo only. No Azure relationship or propagation kind was observed. Existing .NET analyzer and Streamlit bare-mode warnings were nonfatal.
+
+| Artifact | Immutable identity |
+| --- | --- |
+| Source commit and tree | `32aa1963cd007f9efcfd3a106bad4fa24e1cf6a5`, `948d21c648fa56ebb337790afaa526757fe3dd99` |
+| Worker module ID | `e515c1c8-3f3a-4e8f-85cc-9a7254aeb3c5` |
+| Worker DLL | `sha256:611cd245aa942915e0c2f7d98995587f5a22544bde49d69c22a7cfd72d4802d3` |
+| Context manifest | `sha256:7191542b8ae1ec2e670ebdfa006ec9981eb9f111790e912131f4981676433a2e` |
+| OCI index | `sha256:f9c56317efd21216b0db3c5424646747d07980abdfe4733d6b9eb6b6545a7f1b` |
+| Linux/amd64 child | `sha256:74aa7a7f50497614082b73b9fee270eb97ce80094d441c4d1ac4d4dc4d7f1527` |
+| Config | `sha256:f8ccf8495ada22b1a04b825025c50f812d889b4a5ad2b9b3c73ddadcc759c4c4` |
+
+The Worker matched byte-for-byte across the test, publish context and verified local OCI layer. The build reused the tracked Dockerfile/bootstrap and cached pinned base, with no restore, pull or network-enabled build instruction. Owned qualification containers, build context and archive were removed. The local image and synthetic-only driver were retained. Driver SHA-256 is `1bd2991e4fc2f9da7636daac1c8a8df6d7bcf36700671bd6ef573cdb5234c201`.
+
+Decision. Separately approve exact-image publication. A later bounded lab experiment must match a fresh challenge and the exact Worker build before interpreting either fixed field, and must verify and restore the rollback image. Azure operations and mutations. 0. Registry publications. 0. `PUBLIC_RUNTIME_VERIFIED=False`. `liveAttemptReady=false`.
