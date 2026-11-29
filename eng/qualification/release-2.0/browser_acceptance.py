@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import signal
 import socket
+import stat
+from threading import Lock
 import subprocess
 import sys
 import tempfile
@@ -305,6 +307,16 @@ CHART_DIR = f"{APP}/_immutable_chart_candidate"
 ROOT = Path(__file__).resolve().parents[3]
 REPORT_TITLE = "Fixed experiment: BTC-like simulation · 1h/90D · aiq-synthetic-direction-v1"
 METHOD_LABELS = ("Logistic regression", "Training prior baseline", "Past direction baseline")
+REPORT_EXPLANATIONS = (
+    "Predicts whether the next hourly close is higher. Logistic regression uses eight "
+    "features available at the hourly close and is fitted on train only. The training "
+    "prior baseline uses the fraction of up moves in train. The past direction baseline "
+    "uses whether the close just rose. A probability of 0.5 predicts no rise.",
+    "One simulated series and one time window reflect the generator’s temporal structure. "
+    "These results do not establish performance on real markets.",
+)
+REPORT_COLUMNS = ("Method", "Accuracy", "Balanced accuracy", "Log loss", "Brier score",
+                  "TN", "FP", "FN", "TP")
 
 
 def unique_object(pairs):
@@ -314,13 +326,23 @@ def unique_object(pairs):
 
 
 def decode(raw):
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    def invalid_constant(_):
+        raise ValueError("nonfinite JSON constant")
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=invalid_constant)
 
 
 def read_bounded(path, limit):
-    with Path(path).open("rb") as stream:
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    require(stat.S_ISREG(os.lstat(path).st_mode), "input must be a regular file")
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        before = os.fstat(stream.fileno())
+        require(stat.S_ISREG(before.st_mode), "input must be a regular file")
+        require(before.st_size <= limit, "input exceeded byte limit")
         raw = stream.read(limit + 1)
-    require(len(raw) <= limit, "input exceeded byte limit")
+        after = os.fstat(stream.fileno())
+    require(len(raw) == before.st_size == after.st_size and before.st_ctime_ns == after.st_ctime_ns,
+            "input changed during bounded read")
     return raw
 
 
@@ -341,6 +363,19 @@ def evidence_dir(value):
     return path
 
 
+def checkpoint(path, value):
+    # Replace only a harness-owned evidence filename. Readers retain the last
+    # complete checkpoint if a write is interrupted.
+    with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
+        staged = Path(scratch) / path.name
+        write_json(staged, value)
+        staged.replace(path)
+
+
+def failure_status(error):
+    return "interrupted" if isinstance(error, (KeyboardInterrupt, SystemExit)) else "failed"
+
+
 class Ledger:
     def __init__(self, directory, groups):
         self.directory = directory
@@ -348,19 +383,27 @@ class Ledger:
         self.groups = {group: {case["id"] for case in cases[group]} for group in groups}
         self.records = {}
 
-    def check(self, group, case_id, action, *args):
+    def journal(self, record):
+        with (self.directory / "observations.jsonl").open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+
+    def check(self, group, case_id, action, *args, summarize=None):
         require(case_id in self.groups[group] and case_id not in self.records, "unexpected outcome ID")
         record = {"group": group, "id": case_id, "status": "running"}
         self.records[case_id] = record
+        self.journal(record)
         try:
-            record["observation"] = action(*args)
+            result = action(*args)
+            record["observation"] = summarize(result) if summarize else result
         except BaseException as error:
-            record.update(status="failed", reason=type(error).__name__)
+            record.update(status=failure_status(error), reason=type(error).__name__)
             if type(error) is ValueError:
                 record["reason"] = str(error)[:200]
+            self.journal(record)
             raise
         record["status"] = "passed"
-        return record["observation"]
+        self.journal(record)
+        return result
 
     def counts(self):
         result = {}
@@ -369,7 +412,8 @@ class Ledger:
             result[group] = {
                 "expected": len(cases), "executed": len(records),
                 "passed": sum(r["status"] == "passed" for r in records),
-                "failed": sum(r["status"] != "passed" for r in records),
+                "failed": sum(r["status"] == "failed" for r in records),
+                "interrupted": sum(r["status"] in ("running", "interrupted") for r in records),
                 "skipped": len(cases) - len(records),
             }
         return result
@@ -377,7 +421,7 @@ class Ledger:
     def finish(self, name, *, success_allowed=True):
         counts = self.counts()
         complete = success_allowed and all(item["passed"] == item["expected"] for item in counts.values())
-        write_json(self.directory / name,
+        checkpoint(self.directory / name,
                    {"complete": complete, "counts": counts, "cases": list(self.records.values())})
         return complete
 
@@ -389,12 +433,27 @@ def loopback(value):
     return parsed.port
 
 
-def command(args, *, limit=1048576, timeout=20, check=True):
+def command(args, *, limit=1048576, timeout=20, check=True, on_exit=None):
     # Stop noisy commands as soon as the pipe crosses the evidence limit.
+    raw, exit_record = bytearray(), {"exit": None}
+    try:
+        capture_command(args, raw, limit, timeout, exit_record)
+    except BaseException as error:
+        if on_exit:
+            on_exit(exit_record["exit"], bytes(raw[:limit]), failure_status(error), type(error).__name__)
+        raise
+    status = exit_record["exit"]
+    if on_exit:
+        on_exit(status, bytes(raw), "exited", None)
+    if check:
+        require(status == 0, f"{Path(args[0]).name} command failed with exit {status}")
+    return status, bytes(raw)
+
+
+def capture_command(args, raw, limit, timeout, exit_record):
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           start_new_session=True) as process:
         import selectors
-        raw = bytearray()
         deadline = time.monotonic() + timeout
         try:
             with selectors.DefaultSelector() as selector:
@@ -407,14 +466,12 @@ def command(args, *, limit=1048576, timeout=20, check=True):
                         break
                     raw.extend(chunk)
                     require(len(raw) <= limit, "command output exceeded byte limit")
-            status = process.wait(timeout=max(0, deadline - time.monotonic()))
+            process.wait(timeout=max(0, deadline - time.monotonic()))
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
-    if check:
-        require(status == 0, f"{args[0]} command failed with exit {status}")
-    return status, bytes(raw)
+            exit_record["exit"] = process.returncode
 
 
 def docker(*args, **options):
@@ -437,6 +494,21 @@ def local_docker():
             "local Docker daemon cannot enforce required cgroup v2 limits")
 
 
+OCI = "application/vnd.oci.image."
+OCI_LAYER_TYPES = {OCI + "layer.v1.tar" + suffix for suffix in ("", "+gzip", "+zstd")}
+
+
+def oci_descriptor(value):
+    require(isinstance(value, dict) and isinstance(value.get("mediaType"), str) and
+            isinstance(value.get("digest"), str) and re.fullmatch(DIGEST, value["digest"]) and
+            type(value.get("size")) is int and value["size"] > 0, "invalid OCI descriptor")
+    platform = value.get("platform")
+    if "platform" in value:
+        require(isinstance(platform, dict) and all(isinstance(platform.get(key), str) and
+                platform[key] for key in ("os", "architecture")), "invalid OCI platform descriptor")
+    return value
+
+
 def verify_image(spec, expected_digest=None):
     index = read_bounded(spec["index"], 1048576)
     manifest = read_bounded(spec["manifest"], 1048576)
@@ -447,22 +519,48 @@ def verify_image(spec, expected_digest=None):
     require(index_digest == spec["index_digest"] and
             manifest_digest == (expected_digest or spec["manifest_digest"]), "OCI digest mismatch")
     idx, mf, cfg = (decode(raw) for raw in (index, manifest, config))
-    matches = [d for d in idx["manifests"] if d.get("platform", {}).get("os") == "linux" and
+    require(isinstance(idx, dict) and isinstance(mf, dict) and isinstance(cfg, dict) and
+            type(idx.get("schemaVersion")) is int and idx["schemaVersion"] == 2 and
+            type(mf.get("schemaVersion")) is int and mf["schemaVersion"] == 2 and
+            idx.get("mediaType") == OCI + "index.v1+json" and
+            mf.get("mediaType") == OCI + "manifest.v1+json" and
+            isinstance(idx.get("manifests"), list) and isinstance(mf.get("layers"), list) and
+            mf["layers"], "invalid OCI index or manifest shape")
+    descriptors = [oci_descriptor(item) for item in idx["manifests"]]
+    require(all(item["mediaType"] in (OCI + "manifest.v1+json", OCI + "index.v1+json")
+                for item in descriptors), "invalid OCI index member media type")
+    matches = [d for d in descriptors if d.get("platform", {}).get("os") == "linux" and
                d.get("platform", {}).get("architecture") == "amd64"]
-    require(idx.get("schemaVersion") == mf.get("schemaVersion") == 2 and
-            len(matches) == 1 and matches[0]["digest"] == manifest_digest and
-            matches[0]["size"] == len(manifest) and mf["config"]["digest"] == config_digest and
-            mf["config"]["size"] == len(config), "OCI descriptor mismatch")
+    config_desc = oci_descriptor(mf.get("config"))
+    require(len(matches) == 1 and matches[0]["mediaType"] == OCI + "manifest.v1+json" and
+            matches[0]["digest"] == manifest_digest and matches[0]["size"] == len(manifest) and
+            config_desc["mediaType"] == OCI + "config.v1+json" and
+            config_desc["digest"] == config_digest and config_desc["size"] == len(config),
+            "OCI descriptor mismatch")
+    layers = [oci_descriptor(item) for item in mf["layers"]]
+    rootfs = cfg.get("rootfs")
+    require(isinstance(rootfs, dict) and rootfs.get("type") == "layers" and
+            isinstance(rootfs.get("diff_ids"), list) and len(rootfs["diff_ids"]) == len(layers) and
+            all(layer["mediaType"] in OCI_LAYER_TYPES for layer in layers) and
+            all(isinstance(item, str) and re.fullmatch(DIGEST, item) for item in rootfs["diff_ids"]),
+            "invalid OCI layer inventory")
+    require(all(layer["mediaType"] != OCI + "layer.v1.tar" or layer["digest"] == diff_id
+                for layer, diff_id in zip(layers, rootfs["diff_ids"])), "uncompressed OCI layer digest mismatch")
     require(cfg["os"] == "linux" and cfg["architecture"] == "amd64" and
             cfg["config"]["Labels"]["org.opencontainers.image.revision"] == spec["source"] and
             re.fullmatch(r"[0-9a-f]{40}", spec["source"]), "OCI platform/source mismatch")
     require(not spec["image"].startswith("-"), "invalid local image reference")
+    # The accepted manifest commits to the verified config bytes. Docker's
+    # daemon-reported config ID and ordered uncompressed diff IDs match that
+    # config. This does not rehash local layer contents, verify compressed
+    # blobs, or authenticate a remote record.
     image, = decode(docker("image", "inspect", spec["image"]))
     require(image["Id"] == config_digest and image["Os"] == "linux" and
-            image["Architecture"] == "amd64" and image["RootFS"]["Layers"] == cfg["rootfs"]["diff_ids"],
+            image["Architecture"] == "amd64" and image["RootFS"]["Type"] == "layers" and
+            image["RootFS"]["Layers"] == rootfs["diff_ids"],
             "local image does not match accepted OCI config")
     return {"index": index_digest, "manifest": manifest_digest, "config": config_digest,
-            "source": spec["source"]}
+            "source": spec["source"], "layers": len(layers)}
 
 
 def http_request(base, path, method="GET", limit=4096):
@@ -856,9 +954,11 @@ def screenshot(page, path):
 
 
 class ChartBrowser:
-    def __init__(self, page, report):
+    def __init__(self, page, report, *, base=None, reference_report=None):
         self.page = page
         self.report = report
+        self.base = base
+        self.reference_report = reference_report
         self.plot = page.locator(PLOT)
         self.toolbox = page.get_by_role("button", name="Technical Analysis", exact=True)
 
@@ -893,12 +993,36 @@ class ChartBrowser:
                 # in Plotly's legend.
                 control.press("Space")
                 until(lambda: control.is_checked() == desired, "checkbox did not settle")
+        state = self.check_controls(case)
         self.page.keyboard.press("Escape")
-        state = until(lambda: self.settled(case), "rendered Plotly trace/grid did not settle")
         self.check_report()
         return {"visible_traces": [trace["name"] for trace in state["traces"]],
                 "rows": len(state["traces"][0]["x"]), "utc_first": case["utc_first"],
-                "utc_last": case["utc_last"], "report": "accepted" if self.report else "unavailable"}
+                "utc_last": case["utc_last"], "report": "accepted" if self.report else "unavailable",
+                "liveness": self.check_liveness()}
+
+    def check_controls(self, expected):
+        # Snapshot all six visible inputs and the live figure in one browser
+        # evaluation. A rerun may replace either after an individual keypress.
+        def observation():
+            snapshot = self.plot.evaluate("""plot => {
+                const inputs = Array.from(document.querySelectorAll('input[type=checkbox]'))
+                    .filter(input => input.getClientRects().length)
+                    .map(input => [Array.from(input.labels || [], label => label.innerText.trim()), input.checked]);
+                const project = """ + PLOT_STATE + """;
+                return {inputs, figure: project(plot, false)};
+            }""")
+            values = [(label, checked) for labels, checked in snapshot["inputs"]
+                      for label in labels if label in FAMILIES]
+            if (len(values) == len(FAMILIES) and dict(values) == expected["toggles"] and
+                    chart_matches(snapshot["figure"], expected)):
+                return snapshot["figure"]
+            return None
+
+        # A Streamlit rerun can close the toolbox. Open it natively to inspect
+        # the settled controls, without altering their values.
+        self.toggle(next(iter(FAMILIES)))
+        return until(observation, "settled checkbox values and Plotly trace/grid disagree")
 
     def settled(self, expected):
         state = self.state()
@@ -917,8 +1041,8 @@ class ChartBrowser:
         unavailable = self.visible_text(REPORT["unavailable"]).is_visible()
         tables = page.get_by_role("table").filter(has_text="Balanced accuracy").filter(visible=True)
         if self.report is None:
-            require(unavailable and not self.visible_text(REPORT_TITLE).is_visible() and
-                    tables.count() == 0, "negative ML panel leaked result values")
+            require(unavailable and tables.count() == 0, "negative ML panel leaked result values")
+            self.check_no_results()
             return
         require(not unavailable and self.visible_text(REPORT_TITLE).is_visible() and
                 tables.count() == 2, "accepted ML panel missing")
@@ -928,10 +1052,13 @@ class ChartBrowser:
                         f"(end exclusive) · {split['eligibleCount']} examples · "
                         f"{split['negativeCount']} no rise, {split['positiveCount']} rise")
             require(self.visible_text(expected).is_visible(), "ML split timing/support")
-        require(page.get_by_text("These results do not establish performance on real markets.",
-                                 exact=False).filter(visible=True).count() == 1, "ML caveat missing")
+        for explanation in REPORT_EXPLANATIONS:
+            require(self.visible_text(explanation).count() == 1, "ML method or sample explanation missing")
         for index, split_name in enumerate(("validation", "test")):
             table = tables.nth(index)
+            headers = table.get_by_role("columnheader").all_inner_texts()
+            require(tuple(headers[-9:]) == REPORT_COLUMNS and table.get_by_role("row").count() == 4,
+                    "ML result table headings or inventory mismatch")
             for key, label in zip(REPORT["methods"], METHOD_LABELS):
                 result = self.report["results"][split_name][key]
                 row = table.get_by_role("row").filter(has=page.get_by_role("cell", name=label, exact=True))
@@ -940,6 +1067,54 @@ class ChartBrowser:
                                   "Unavailable (one class)", result["logLoss"], result["brier"],
                                   *[str(result[key]) for key in ("tn", "fp", "fn", "tp")]]
                 require(cells[-9:] == expected_cells and row.is_visible(), "ML rendered method row mismatch")
+        test = self.report["results"]["test"]
+        candidate_correct = test["logistic"]["tn"] + test["logistic"]["tp"]
+        for key, label in zip(REPORT["methods"][1:], METHOD_LABELS[1:]):
+            baseline_correct = test[key]["tn"] + test[key]["tp"]
+            outcome = ("beats" if candidate_correct > baseline_correct else
+                       "trails" if candidate_correct < baseline_correct else "ties")
+            require(self.visible_text(f"Holdout accuracy: Logistic regression {outcome} the {label.lower()}.")
+                    .count() == 1, "ML holdout comparison missing or wrong")
+
+    def check_no_results(self):
+        # The chart legitimately contains numeric axis and hover values
+        # even when the report is unavailable.
+        visible = self.page.locator("[data-testid=stMain]").evaluate("""main => {
+            const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+            const values = [];
+            for (let node; (node = walker.nextNode());) {
+                const parent = node.parentElement;
+                if (parent.closest('.st-key-market_chart, script, style')) continue;
+                const range = document.createRange();
+                range.selectNode(node);
+                if (range.getClientRects().length && getComputedStyle(parent).visibility === 'visible')
+                    values.push(node.textContent.trim());
+            }
+            return values;
+        }""")
+        # Also detect split/support text, table labels and free-standing
+        # values. An accepted reference supplies the aggregate counts that
+        # could otherwise be indistinguishable from arbitrary integers.
+        counts = set()
+        if self.reference_report:
+            for split in self.reference_report["splits"].values():
+                counts.update(str(split[key]) for key in ("eligibleCount", "negativeCount", "positiveCount"))
+            for methods in self.reference_report["results"].values():
+                for result in methods.values():
+                    counts.update(str(result[key]) for key in ("tn", "fp", "fn", "tp"))
+        known = (*METHOD_LABELS, REPORT["experiment_id"], "Holdout accuracy:", "Unavailable (one class)")
+        joined = " ".join(visible)
+        require(not any(text in joined for text in known) and
+                not re.search(r"(?<![\d.])\d+\.\d{6}(?!\d)|"
+                              r"\b\d+ (?:examples|no rise|rise)\b|"
+                              r"\b(?:accuracy|log loss|brier(?: score)?|TN|FP|FN|TP)\s*[:=]|"
+                              r"\b(?:result|score|metric)\s*[:=]\s*[+-]?\d",
+                              joined, re.IGNORECASE) and not counts.intersection(visible),
+                "negative ML panel leaked result values")
+
+    def check_liveness(self):
+        check_http(self.base, "GET", "/_stcore/health", 200, None)
+        return {"streamlit_health": 200}
 
     def align(self, case, members):
         expected = case["expected"]
@@ -974,6 +1149,7 @@ class ChartBrowser:
             page.keyboard.press("Space")
             until(lambda: not control.is_checked() and self.settled(chart_expectation("1h", "30D", 0)),
                   "keyboard toggle did not change chart")
+            self.check_controls(chart_expectation("1h", "30D", 0))
             page.keyboard.press("Escape")
             require(self.toolbox.evaluate("(e) => e === document.activeElement"), "popover focus not restored")
         elif case_id == "layout":
@@ -1000,29 +1176,17 @@ class ChartBrowser:
             x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
             page.mouse.move(x, y)
             if case_id in ("hover", "utc"):
-                hover = self.plot.locator(".hoverlayer")
-                for trace_name, required in (
-                    ("OHLC", ("Open:", "Close:", "SMA (20)")),
-                    ("Volume", ("Simulated activity:",)),
-                ):
-                    point = self.plot.evaluate("""(e, name) => {
-                        const t = e._fullData.find(t => t.name === name);
-                        const l = e._fullLayout;
-                        const axis = (k, name) => l[k + 'axis' + name.slice(1)];
-                        const x = axis('x', t.xaxis), y = axis('y', t.yaxis);
-                        const mid = Math.floor(t.x.length / 2);
-                        const rect = e.getBoundingClientRect();
-                        return {x: rect.left + x._offset + x.d2p(t.x[mid]),
-                                y: rect.top + y._offset + y._length / 2, utc: t.x[mid]};
-                    }""", trace_name)
-                    page.mouse.move(point["x"], point["y"])
-                    text = until(lambda: self.hover_text(hover, required), "native UTC hover values missing")
-                    if case_id == "utc":
-                        stamp = self.hover_utc(text)
-                        grid = utc_grid(chart_expectation("1h", "30D", 1))
-                        require(stamp in grid and abs(grid.index(stamp) -
-                                grid.index(normalized_utc(point["utc"]))) <= 1,
-                                "hover UTC disagrees with the candle grid at the pointer")
+                # At full range adjacent hourly bars can be less than one
+                # device pixel apart. Use native zoom before selecting them.
+                before = self.state()["axes"]["xaxis"]["range"]
+                self.plot.locator('[data-title="Zoom"]').click()
+                self.drag(x, y)
+                until(lambda: self.changed_range(before), "native hover zoom did not settle")
+                hover = self.check_hover(case_id)
+                self.plot.locator('[data-title="Reset axes"]').click()
+                until(lambda: self.state()["axes"]["xaxis"]["range"] == before,
+                      "hover reset did not restore viewport")
+                return {"observed": case_id, "hover": hover, "liveness": self.check_liveness()}
             elif case_id == "modebar":
                 for label in ("Zoom", "Pan", "Reset axes"):
                     require(self.plot.locator(f'[data-title="{label}"]').is_visible(), "modebar tool unavailable")
@@ -1030,10 +1194,7 @@ class ChartBrowser:
                 mode = "Zoom" if case_id == "zoom" else "Pan"
                 self.plot.locator(f'[data-title="{mode}"]').click()
                 before = self.state()["axes"]["xaxis"]["range"]
-                page.mouse.move(x - 40, y - 20)
-                page.mouse.down()
-                page.mouse.move(x + 40, y + 20, steps=12)
-                page.mouse.up()
+                self.drag(x, y)
                 after = until(lambda: self.changed_range(before), "native drag did not change x-axis range")
                 span = lambda endpoints: (datetime.fromisoformat(endpoints[1]) -
                                           datetime.fromisoformat(endpoints[0])).total_seconds()
@@ -1055,23 +1216,67 @@ class ChartBrowser:
                                     "Public data APIs: intentionally disabled."):
                         self.visible_text(message).wait_for()
                     self.plot.wait_for(state="hidden")
+                    self.check_liveness()
             until(self.state, "chart did not return after System Health")
             self.set_case(chart_expectation("1h", "7D", 0))
         else:
             raise ValueError("unknown browser interaction")
-        return {"observed": case_id}
+        return {"observed": case_id, "liveness": self.check_liveness()}
+
+    def drag(self, x, y):
+        self.page.mouse.move(x - 40, y - 20)
+        self.page.mouse.down()
+        self.page.mouse.move(x + 40, y + 20, steps=12)
+        self.page.mouse.up()
+
+    def check_hover(self, case_id):
+        observations = []
+        grid = utc_grid(chart_expectation("1h", "30D", 1))
+        for trace_name, next_label in (("OHLC", "Open:"), ("Volume", "Simulated activity:")):
+            for offset in ((0, 1) if case_id == "utc" else (1,)):
+                point = self.plot.evaluate("""(element, [name, offset]) => {
+                    const trace = element._fullData.find(t => t.name === name);
+                    const layout = element._fullLayout;
+                    const x = layout['xaxis' + trace.xaxis.slice(1)];
+                    const y = layout['yaxis' + trace.yaxis.slice(1)];
+                    const index = Math.floor(trace.x.length / 2) + offset;
+                    const rect = element.getBoundingClientRect();
+                    return {x: rect.left + x._offset + x.d2p(trace.x[index]),
+                            y: rect.top + y._offset + y._length / 2, index, utc: trace.x[index]};
+                }""", [trace_name, offset])
+                self.page.mouse.move(point["x"], point["y"])
+                def selected_text():
+                    observed = self.plot.evaluate("""(e, [name, utc]) => {
+                        const point = (e._hoverdata || []).find(p => p.fullData?.name === name);
+                        return point ? {index: point.pointNumber,
+                            utcMatches: point.xaxis.d2l(point.x) === point.xaxis.d2l(utc),
+                            text: e.querySelector('.hoverlayer').textContent} : null;
+                    }""", [trace_name, point["utc"]])
+                    return (observed["text"] if observed and observed["index"] == point["index"] and
+                            observed["utcMatches"] and next_label in observed["text"] else None)
+
+                text = until(selected_text, "native hover did not select the intended candle")
+                if trace_name == "OHLC":
+                    require(all(label in text for label in ("High:", "Low:", "Close:", "SMA (20):")),
+                            "native price hover values missing")
+                expected = normalized_utc(point["utc"])
+                require(expected == grid[point["index"]], "hover target is outside the expected candle grid")
+                stamp, rendering = self.hover_utc(text, next_label, expected)
+                observations.append({"trace": trace_name, "utc": stamp,
+                                     "rendering": rendering})
+        return observations
 
     @staticmethod
-    def hover_utc(text):
+    def hover_utc(text, next_label, expected):
         label = re.search(r"Simulation time \(UTC\):\s*"
-                          r"([A-Za-z]{3} \d{1,2}, \d{4}, \d\d:\d\d)", text)
+                          r"([A-Za-z]{3} \d{1,2}, \d{4})(?:, (\d\d:\d\d))?\s*" +
+                          re.escape(next_label), text)
         require(label, "hover UTC timestamp did not use the expected format")
-        return utc_text(datetime.strptime(label[1], "%b %d, %Y, %H:%M"))
-
-    @staticmethod
-    def hover_text(hover, required):
-        text = hover.text_content()
-        return text if "Simulation time (UTC)" in text and all(label in text for label in required) else None
+        require(label[2] or expected.endswith("T00:00:00Z"), "non-midnight hover omitted the time")
+        value = datetime.strptime(" ".join((label[1], label[2] or "00:00")), "%b %d, %Y %H:%M")
+        stamp = utc_text(value)
+        require(stamp == expected, "hover UTC disagrees with selected candle")
+        return stamp, "date-and-time" if label[2] else "date-only"
 
     def changed_range(self, previous):
         current = self.state()["axes"]["xaxis"]["range"]
@@ -1079,12 +1284,12 @@ class ChartBrowser:
 
 
 @contextmanager
-def visit(base, report):
+def visit(base, report, *, reference_report=None):
     loopback(base)
     with browser_page(base) as page:
         response = page.goto(base, wait_until="domcontentloaded")
         require(response and response.status == 200, "browser root did not load")
-        chart = ChartBrowser(page, report)
+        chart = ChartBrowser(page, report, base=base, reference_report=reference_report)
         chart.plot.wait_for(state="visible", timeout=30000)
         yield chart
 
@@ -1094,13 +1299,17 @@ def acceptance_browser(args):
     groups = ("matrix", "focused_transitions", "csharp_alignment", "browser_interactions")
     ledger = Ledger(directory, groups)
     completed_observations = False
+    phase = "inputs"
     try:
+        checkpoint(directory / "browser-phase.json", {"phase": phase, "status": "running"})
         bundle = Path(os.environ["AIQ_QUALIFICATION_BROWSER_INPUTS"])
         raw = read_bounded(bundle / "report.json", 262144)
         report = report_bytes(raw, read_bounded(bundle / "report.sha256", 65),
                               args.expected_report_sha256)
         members = decode(read_bounded(bundle / "members.json", 4194304))
         cases = make_plan()["cases"]
+        phase = "native observations"
+        checkpoint(directory / "browser-phase.json", {"phase": phase, "status": "running"})
         with visit(args.base_url, report) as chart:
             for group in ("matrix", "focused_transitions"):
                 for case in cases[group]:
@@ -1112,13 +1321,18 @@ def acceptance_browser(args):
                              case["id"], directory)
             chart.plot.scroll_into_view_if_needed()
             screenshot(chart.page, directory / "chart.jpg")
+        checkpoint(directory / "browser-phase.json", {"phase": phase, "status": "passed"})
         completed_observations = True
+    except BaseException as error:
+        checkpoint(directory / "browser-phase.json",
+                   {"phase": phase, "status": failure_status(error), "category": type(error).__name__})
+        raise
     finally:
         complete = ledger.finish("browser.json", success_allowed=completed_observations)
     require(complete, "incomplete browser qualification")
 
 
-def negative_control(owned, identity, fault, accepted, directory):
+def negative_control(owned, identity, fault, accepted, directory, reference_report):
     with owned.start(identity) as (container, base, _):
         check_http(base, "GET", "/_stcore/health", 200, None)
         if fault == "missing-report":
@@ -1130,7 +1344,7 @@ def negative_control(owned, identity, fault, accepted, directory):
             detached = asset(container, f"{REPORT_DIR}/ml-evaluation.sha256", 65)
             require(sha(raw) != accepted and detached == (accepted + "\n").encode("ascii"),
                     "negative image does not provide the corrupt-report control")
-        with visit(base, None) as chart:
+        with visit(base, None, reference_report=reference_report) as chart:
             for mask in (0, 1, 0):
                 chart.set_case(chart_expectation("1h", "1D", mask))
             chart.visible_text(REPORT["unavailable"]).scroll_into_view_if_needed()
@@ -1208,44 +1422,89 @@ def http_suite(ledger, owned, identity, base):
             ledger.check("http", case_id, rate_http, owned, identity, case_id)
 
 
-def timing_sample(base):
-    # Cold is the first browser navigation in a new isolated context on a newly
-    # started app. Warm is a reload in that same context on the running app.
-    with browser_page(base) as page:
-        samples = []
-        for navigate in (lambda: page.goto(base, wait_until="domcontentloaded"),
-                         lambda: page.reload(wait_until="domcontentloaded")):
-            start = time.monotonic()
-            response = navigate()
-            require(response and response.status == 200, "timing root failed")
-            chart = ChartBrowser(page, None)
-            expected = chart_expectation("1h", "30D", 0)
-            until(lambda: chart.settled(expected), "timing chart did not settle", 30)
-            samples.append(time.monotonic() - start)
+def timing_sample(base, record=lambda **update: None):
+    # Navigation starts after app readiness and browser launch. Routing
+    # disables HTTP caching in both phases. Warm reload reuses the context
+    # and already-running app.
+    record(phase="browser launch", status="running")
+    try:
+        with browser_page(base) as page:
+            samples = []
+            for phase, navigate in (("cold", page.goto), ("warm", page.reload)):
+                record(phase=phase, status="running")
+                start = time.monotonic()
+                response = (navigate(base, wait_until="domcontentloaded") if phase == "cold" else
+                            navigate(wait_until="domcontentloaded"))
+                require(response and response.status == 200, "timing root failed")
+                chart = ChartBrowser(page, None)
+                expected = chart_expectation("1h", "30D", 0)
+                until(lambda: chart.settled(expected), "timing chart did not settle", 30)
+                samples.append(time.monotonic() - start)
+                record(**{phase + "_seconds": samples[-1]})
+        record(status="passed")
         return samples
+    except BaseException as error:
+        record(status=failure_status(error), category=type(error).__name__)
+        raise
 
 
 def timing_suite(owned, candidate, baseline, config, directory):
     count, concurrency = config["samples"], config["concurrency"]
-    require(config["selection"] == "1h-30D" and type(count) is int and type(concurrency) is int and
-            1 <= concurrency <= min(count, 8) and concurrency <= count <= 100 and count % concurrency == 0,
-            "invalid approved timing sample count, concurrency or selection")
-    results = {}
-    for label, identity in (("baseline", baseline), ("candidate", candidate)):
-        samples = []
-        for _ in range(count // concurrency):
-            with owned.start(identity) as (_, base, _):
-                with ThreadPoolExecutor(max_workers=concurrency) as pool:
-                    samples.extend(pool.map(lambda _: timing_sample(base), range(concurrency)))
-        results[label] = {name: sorted(s[i] for s in samples)[math.ceil(count * 0.95) - 1]
-                          for i, name in enumerate(("cold", "warm"))}
-    thresholds = {name: max(3, 1.2 * value) for name, value in results["baseline"].items()}
-    result = {"samples": count, "concurrency": concurrency, "p95_seconds": results,
-              "threshold_seconds": thresholds}
-    write_json(directory / "timing.json", result)
-    require(all(value <= thresholds[name] for name, value in results["candidate"].items()),
-            "cold or warm p95 exceeded approved relative budget")
-    return result
+    lock = Lock()
+    path = directory / "timing.json"
+    evidence = {"status": "running", **config,
+                "measurement": "First navigation after app readiness and browser launch, then same-context "
+                               "reload on the running app. Request routing disables HTTP caching.",
+                "images": {"baseline": baseline["manifest"], "candidate": candidate["manifest"]},
+                "batches": []}
+
+    def record_sample(sample, **update):
+        with lock:
+            sample.update(update)
+            checkpoint(path, evidence)
+
+    try:
+        results = {}
+        for label, identity in (("baseline", baseline), ("candidate", candidate)):
+            samples = []
+            for index in range(count // concurrency):
+                batch = {"image": label, "batch": index + 1, "status": "running",
+                         "phase": "app startup",
+                         "samples": [{"slot": slot + 1, "status": "unattempted"} for slot in range(concurrency)]}
+                evidence["batches"].append(batch)
+                checkpoint(path, evidence)
+                try:
+                    with owned.start(identity) as (container, base, startup):
+                        batch.update(phase="navigation", startup_seconds=startup,
+                                     resources_before=cgroup_limits(process_probe(container)))
+                        checkpoint(path, evidence)
+                        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                            samples.extend(pool.map(
+                                lambda sample: timing_sample(base, lambda **update: record_sample(sample, **update)),
+                                batch["samples"]))
+                        batch.update(phase="resource recheck",
+                                     resources_after=cgroup_limits(process_probe(container)))
+                        checkpoint(path, evidence)
+                    batch["status"] = "passed"
+                except BaseException as error:
+                    batch.update(status=failure_status(error), category=type(error).__name__)
+                    raise
+                finally:
+                    checkpoint(path, evidence)
+            results[label] = {name: sorted(sample[i] for sample in samples)[math.ceil(count * 0.95) - 1]
+                              for i, name in enumerate(("cold", "warm"))}
+        thresholds = {name: max(3, 1.2 * value) for name, value in results["baseline"].items()}
+        evidence.update(p95_seconds=results, threshold_seconds=thresholds)
+        require(all(value <= thresholds[name] for name, value in results["candidate"].items()),
+                "cold or warm p95 exceeded approved relative budget")
+        evidence["status"] = "passed"
+    except BaseException as error:
+        evidence.update(status=failure_status(error), category=type(error).__name__)
+        raise
+    finally:
+        checkpoint(path, evidence)
+    return {"samples": count, "concurrency": concurrency, "p95_seconds": results,
+            "threshold_seconds": thresholds}
 
 
 REGRESSION_COMMANDS = {
@@ -1269,11 +1528,20 @@ def regression_counts(case_id, raw):
         failed, passed, skipped, total = (sum(map(int, column)) for column in zip(*matches))
         require(total == failed + passed + skipped, "inconsistent dotnet counters")
     else:
-        total = int((re.search(rb"(?m)^Ran (\d+) tests? in ", raw) or [None, b"0"])[1])
-        skipped_match = re.search(rb"(?m)^OK \(skipped=(\d+)\)", raw)
-        skipped = int(skipped_match[1]) if skipped_match else 0
-        passed = total - skipped if re.search(rb"(?m)^OK(?:$| \(skipped=)", raw) else 0
-        failed = total - passed - skipped
+        ran = re.findall(rb"(?m)^Ran (\d+) tests? in [0-9.]+s\r?$", raw)
+        summary = re.findall(rb"(?m)^(OK|FAILED)(?: \(([a-z0-9=, ]+)\))?\r?$", raw)
+        require(len(ran) == len(summary) == 1, "missing or ambiguous unittest test summary")
+        total = int(ran[0])
+        outcome, details = summary[0]
+        parts = details.split(b", ") if details else []
+        require(all(re.fullmatch(rb"(?:failures|errors|skipped|expected failures|unexpected successes)=\d+", part)
+                    for part in parts), "malformed unittest test summary")
+        stats = dict(part.split(b"=") for part in parts)
+        require(len(parts) == len(stats), "duplicate unittest test counters")
+        skipped = int(stats.get(b"skipped", 0))
+        failed = sum(int(value) for key, value in stats.items() if key != b"skipped")
+        passed = total - failed - skipped
+        require(passed >= 0 and (outcome == b"OK" or failed > 0), "inconsistent unittest test counters")
     return {"executed": total, "passed": passed, "failed": failed, "skipped": skipped}
 
 
@@ -1289,50 +1557,117 @@ def regression(owned, case_id, identity, expected_tests, directory):
             "--name", name, "--label", f"aiq.qualify={owned.label}", "--platform", "linux/amd64",
             "--workdir", workdir, "--entrypoint", "/bin/sh", "--log-driver", "none",
             identity["config"], "-c", 'exec "$@" 2>&1', "qualification-test", *invocation]
+    path = directory / f"{case_id}.json"
+    result = {"image_config": identity["config"], "argv": list(invocation),
+              "expected_tests": expected_tests, "status": "running", "exit": None}
+
+    def record_exit(exit_code, raw, outcome, category):
+        # Only counters and fixed categories are extracted. Raw test output
+        # can contain payloads, host paths and environment details.
+        result.update(exit=exit_code, command_outcome=outcome, command_category=category,
+                      captured_bytes=len(raw),
+                      diagnostic_markers={name: len(re.findall(pattern, raw, re.MULTILINE))
+                                          for name, pattern in (
+                                              ("unittest_failures", rb"^FAIL: "),
+                                              ("unittest_errors", rb"^ERROR: "),
+                                              ("dotnet_failures", rb"^\s*Failed "),
+                                              ("tracebacks", rb"^Traceback \(most recent call last\):"))})
+        checkpoint(path, result)
+
     try:
-        exit_code, raw = command(args, limit=1048576, timeout=180, check=False)
+        checkpoint(path, result)
+        exit_code, raw = command(args, limit=1048576, timeout=180, check=False, on_exit=record_exit)
         counts = regression_counts(case_id, raw)
-        result = {"image_config": identity["config"], "argv": list(invocation), "exit": exit_code,
-                  "counts": counts, "expected_tests": expected_tests}
-        write_json(directory / f"{case_id}.json", result)
+        result["counts"] = counts
         require(exit_code == 0 and counts["passed"] == expected_tests and counts["skipped"] == 0 and
                 counts["failed"] == 0, "regression failure or incomplete underlying test coverage")
+        result["status"] = "passed"
         return result
+    except BaseException as error:
+        result.update(status=failure_status(error), category=type(error).__name__,
+                      reason=str(error)[:200] if type(error) is ValueError else None)
+        raise
     finally:
-        owned.remove(name)
+        try:
+            checkpoint(path, result)
+        finally:
+            owned.remove(name)
 
 
 CONFIG_HELP = """The shell runtime requires AIQ_QUALIFICATION_CONFIG pointing to owner-approved JSON:
-  approval: URL of the candidate execution approval
-  candidate: OCI input descriptor (image comes from --image)
-  baseline: OCI input descriptor
-  controls: missing-report and corrupt-report OCI input descriptors
+  approval: owner execution approval comment URL, recorded as operator-supplied
+    provenance; its shape is checked here. Verify the actual grant and the
+    accepted digest records before invoking the harness.
+  candidate: OCI inputs (image and platform manifest digest supplied by CLI)
+  baseline: OCI inputs
+  controls: missing-report and corrupt-report OCI inputs
   regressions: application, infrastructure, python-offline and python-image
-    objects with an 'oci' descriptor and 'expected_tests' approved test count
+    objects with an 'oci' descriptor and positive 'expected_tests'
   timing: samples, concurrency, selection (1h-30D)
-Each OCI descriptor takes image (local image ref), source (full revision),
-index, manifest and config (paths to raw OCI JSON), index_digest and
-manifest_digest (accepted sha256: digests). The candidate manifest digest
-comes from --expected-image-digest. The Python runtime additionally consumes
-private verified report/chart inputs staged by the shell runtime.
+OCI inputs are image (local image ref), source (full revision), index,
+manifest and config (paths to raw OCI JSON), index_digest and manifest_digest.
+The owner must approve the external configuration, exact images and digests,
+tools, regression counts, timing baseline, workload, sample count, concurrency
+and measurement protocol before execution. Cold navigation begins after app
+readiness and browser launch. Warm reload reuses the same context and running
+app. Request routing disables HTTP caching in both phases.
+The Python runtime consumes private verified report/chart inputs staged by the
+shell runtime. External input files must be bounded regular files.
 """
 
 
-def read_config():
+def config_object(value, required, optional=()):
+    require(isinstance(value, dict) and set(required) <= value.keys() <= set(required) | set(optional),
+            "qualification configuration has missing or unexpected fields")
+
+
+def config_text(value, limit):
+    return isinstance(value, str) and 0 < len(value) <= limit and value.strip() == value and not any(
+        ord(char) < 32 or ord(char) == 127 for char in value)
+
+
+def config_image(value, *, candidate=False):
+    cli_fields = ("image", "manifest_digest")
+    common = ("source", "index", "manifest", "config", "index_digest")
+    config_object(value, common if candidate else (*common, *cli_fields), cli_fields if candidate else ())
+    require(all(config_text(value[key], 4096) for key in ("index", "manifest", "config")) and
+            config_text(value["source"], 40) and re.fullmatch(r"[0-9a-f]{40}", value["source"]) and
+            all(config_text(value[key], 71) and re.fullmatch(DIGEST, value[key])
+                for key in ("index_digest", "manifest_digest") if key in value) and
+            ("image" not in value or (config_text(value["image"], 1024) and
+                                      not value["image"].startswith("-") and
+                                      not any(char.isspace() for char in value["image"]))),
+            "invalid OCI configuration")
+
+
+def read_config(args):
     value = os.environ.get("AIQ_QUALIFICATION_CONFIG")
     require(value, "missing owner-approved AIQ_QUALIFICATION_CONFIG")
     config = decode(read_bounded(value, 32768))
-    require(re.fullmatch(r"https://github\.com/samuel-santos-engineer/AIQuantTradingResearch/"
+    config_object(config, ("approval", "candidate", "baseline", "controls", "regressions", "timing"))
+    require(config_text(config["approval"], 512) and
+            re.fullmatch(r"https://github\.com/samuel-santos-engineer/AIQuantTradingResearch/"
                          r"(?:issues|pull)/\d+/?#issuecomment-\d+", config["approval"]),
             "candidate execution approval comment URL required")
-    require(set(config["controls"]) == {"missing-report", "corrupt-report"} and
-            set(config["regressions"]) == set(REGRESSION_COMMANDS), "qualification input inventory")
+    config_image(config["candidate"], candidate=True)
+    require(config["candidate"].get("image", args.image) == args.image and
+            config["candidate"].get("manifest_digest", args.expected_image_digest) == args.expected_image_digest,
+            "candidate configuration disagrees with CLI identity")
+    config_image(config["baseline"])
+    config_object(config["controls"], ("missing-report", "corrupt-report"))
+    for spec in config["controls"].values():
+        config_image(spec)
+    config_object(config["regressions"], REGRESSION_COMMANDS)
+    for spec in config["regressions"].values():
+        config_object(spec, ("oci", "expected_tests"))
+        config_image(spec["oci"])
+        require(type(spec["expected_tests"]) is int and spec["expected_tests"] > 0,
+                "approved regression counts required")
+    config_object(config["timing"], ("samples", "concurrency", "selection"))
     count, concurrency = config["timing"]["samples"], config["timing"]["concurrency"]
     require(type(count) is int and type(concurrency) is int and
             1 <= concurrency <= min(count, 8) and count <= 100 and count % concurrency == 0 and
             config["timing"]["selection"] == "1h-30D", "approved timing configuration required")
-    require(all(type(spec["expected_tests"]) is int and spec["expected_tests"] > 0
-                for spec in config["regressions"].values()), "approved regression counts required")
     return config
 
 
@@ -1378,6 +1713,7 @@ def browser_child(base, expected, report, detached, members, directory, ledger):
                     require(case_id in ledger.groups[group] and case_id not in ledger.records,
                             "unexpected browser outcome ID")
                     ledger.records[case_id] = record
+                    ledger.journal(record)
     require(not root.exists(), "private browser inputs remain")
 
 
@@ -1394,40 +1730,62 @@ def run_local(args):
     owned = OwnedContainers()
     failure = None
     try:
-        config = read_config()
-        local_docker()
-        executable = browser_tool()
-        require(shutil.which("ss"), "ss is required for listener verification")
-        tool_version = command([executable, "--version"], limit=512)[1].decode().strip()
-        candidate, baseline, controls, regressions = verify_inputs(config, args)
-        ledger.check("runtime", "identity", lambda: {
-            "candidate": candidate, "baseline": baseline, "controls": controls,
-            "regressions": regressions, "approval": config["approval"], "browser": tool_version,
-        })
-        container, base, startup = ledger.check("runtime", "startup", start_candidate, owned, candidate)
-        probe = process_probe(container)
-        ledger.check("runtime", "identity-drop", process_limits, probe)
-        ledger.check("runtime", "cgroups", cgroup_limits, probe)
+        def identity_inputs():
+            config = read_config(args)
+            local_docker()
+            executable = browser_tool()
+            require(shutil.which("ss"), "ss is required for listener verification")
+            version = command([executable, "--version"], limit=512)[1].decode().strip()
+            identities = verify_inputs(config, args)
+            return config, version, identities
+
+        def identity_evidence(result):
+            config, version, (candidate, baseline, controls, regressions) = result
+            return {"candidate": candidate, "baseline": baseline, "controls": controls,
+                    "regressions": regressions, "operator_approval_reference": config["approval"],
+                    "browser": version}
+
+        config, _, (candidate, baseline, controls, regressions) = ledger.check(
+            "runtime", "identity", identity_inputs, summarize=identity_evidence)
+        container, base, startup = ledger.check("runtime", "startup", start_candidate, owned, candidate,
+                                               summarize=lambda result: {"startup_seconds": result[2]})
+
+        def serving_process():
+            probe = process_probe(container)
+            process_limits(probe)
+            return probe
+
+        probe = ledger.check("runtime", "identity-drop", serving_process, summarize=process_limits)
+        before = ledger.check("runtime", "cgroups", cgroup_limits, probe)
         ledger.check("runtime", "mounts", mount_limits, probe)
-        assets = accepted_assets(container, args.expected_report_sha256)
-        ledger.check("runtime", "assets", lambda: {"report_sha256": args.expected_report_sha256,
-                                                    "chart_manifest_sha256": MANIFEST_PIN})
+        resources_path = directory / "runtime-resources.json"
+        resources = {"startup_seconds": startup, "before": before, "recheck": "unattempted"}
+        checkpoint(resources_path, resources)
+        assets = ledger.check("runtime", "assets", accepted_assets, container, args.expected_report_sha256,
+                              summarize=lambda _: {"report_sha256": args.expected_report_sha256,
+                                                   "chart_manifest_sha256": MANIFEST_PIN})
         http_suite(ledger, owned, candidate, base)
         browser_child(base, args.expected_report_sha256, *assets, directory, ledger)
+        reference = decode(assets[0])
         for fault, identity in controls.items():
             ledger.check("negative_controls", fault, negative_control, owned, identity,
-                         fault, args.expected_report_sha256, directory)
+                         fault, args.expected_report_sha256, directory, reference)
         for name, identity in regressions.items():
             ledger.check("regressions", name, regression, owned, name, identity,
                          config["regressions"][name]["expected_tests"], directory)
         ledger.check("runtime", "timing", timing_suite, owned, candidate, baseline,
                      config["timing"], directory)
-        final_probe = process_probe(container)
-        process_limits(final_probe)
-        mount_limits(final_probe)
-        write_json(directory / "runtime-resources.json",
-                   {"startup_seconds": startup, "before": cgroup_limits(probe),
-                    "after": cgroup_limits(final_probe)})
+        resources["recheck"] = "running"
+        checkpoint(resources_path, resources)
+        try:
+            final_probe = serving_process()
+            mount_limits(final_probe)
+            resources.update(after=cgroup_limits(final_probe), recheck="passed")
+        except BaseException as error:
+            resources.update(recheck=failure_status(error), category=type(error).__name__)
+            raise
+        finally:
+            checkpoint(resources_path, resources)
     except BaseException as error:
         failure = error
     finally:
