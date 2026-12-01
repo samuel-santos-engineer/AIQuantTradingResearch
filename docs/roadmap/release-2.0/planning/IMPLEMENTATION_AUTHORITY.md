@@ -1,5 +1,7 @@
 # Release 2.0 WP01 proposed implementation authority
 
+> **Architecture transition (upon owner approval and merge):** Existing grants and serial gates govern Stage A local acceptance. The [Stage B roadmap](../../QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md#release-20) proposes carrying every #489 promotion and closeout obligation into B07, pending explicit owner disposition of #489, milestone scope and the operator phase. The current #489 requirements remain binding until that decision.
+
 Owner review for [issue #481](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/issues/481) and [milestone #60](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/milestone/60). WP01 changes only this document and [EVALUATION_CONTRACT.md](EVALUATION_CONTRACT.md). Acceptance freezes the contract. Each later activity requires separate owner authorization for its issue, phase, literal paths, execution and dependencies. Refresh main before each task, record the source SHA, use a separate scoped branch and PR, and write all new or changed text in UTF-8 with LF. Check exact changed paths, CRLF and `git diff --check` before commit or PR. Review any changes to the contract before implementing against them.
 
 ## Scope and precedence

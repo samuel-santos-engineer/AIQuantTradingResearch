@@ -1,5 +1,7 @@
 # Release 1.15 — Historical Crypto Chart and Research Interface
 
+> **Architecture transition (upon owner approval and merge):** The read-only recovery path retains the effective two-image October 23 amendments, authenticated transformed-only API, G-B0–G-B7 and WP07 hold. The [architecture](QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md#authority-and-preservation) assigns the transitional and future roles and the [roadmap](../roadmap/QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md#transition-and-release-115) records recovery gates and bounded SQLite/CSV feasibility.
+
 **Status:** PROPOSED — owner review required; not effective or implementation-authorizing until separately approved through applicable governance.
 **Scope:** Architecture and release-acceptance proposal only.
 **Repository path:** `docs/governance/HISTORICAL_CRYPTO_CHART_AND_RESEARCH_INTERFACE.md`

@@ -1,5 +1,7 @@
 # Release 2.0 WP01 evaluation contract
 
+> **Architecture transition (upon owner approval and merge):** This contract governs Stage A and retains its frozen synthetic protocol and strict v1 reader identity. The [Stage B roadmap](../../QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md#release-20) proposes a separate historical experiment, schema and handoff, subject to separate owner authority.
+
 Proposed freeze for owner acceptance under [issue #481](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/issues/481). Experiment ID `aiq-synthetic-direction-v1`. This contract selects one candidate and fixes the protocol before the holdout is evaluated. See [implementation authority](IMPLEMENTATION_AUTHORITY.md) for the separate gates.
 
 ## Hypothesis and source

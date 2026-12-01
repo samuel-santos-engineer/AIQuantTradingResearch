@@ -1,5 +1,7 @@
 # Release 2.0 ? Linux Docker / development F1 qualification design
 
+> **Architecture transition (upon owner approval and merge):** The local Linux matrix and evidence govern Stage A acceptance. The development matrix, isolation, identity, quota and rollback requirements below remain operative for #489. The [Stage B roadmap](../../QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md#release-20) maps them into proposed B07; transfer requires explicit owner approval and separate operator authority.
+
 Future procedures only. No model fit, build/container/browser experiment, image publication or deployment is authorized during planning. Never present planned assertions as PASS. Failed gates stop the phase.
 
 ## Proposed limits ? owner approval/measurement required

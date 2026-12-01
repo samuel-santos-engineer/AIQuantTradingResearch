@@ -2,6 +2,8 @@
 
 # AIQuantTradingResearch
 
+> **Architecture transition (upon owner approval and merge):** The proposed roadmap covers Release 1.15 read-only chart recovery, 1.16 historical execution, 1.17 portfolio research and Release 2.0 Stage A synthetic qualification. Stage B historical ML and consolidated Azure acceptance require separate owner disposition. See the [architecture](docs/governance/QUANTITATIVE_RESEARCH_LAB_ARCHITECTURE.md) and [roadmap](docs/roadmap/QUANTITATIVE_RESEARCH_IMPLEMENTATION_ROADMAP.md).
+
 > A production-oriented quantitative research and platform-engineering project built around deterministic market-data pipelines, durable evidence, governed .NET/Python interoperability, observability, and reproducible public-reference deployment.
 
 [![Release](https://img.shields.io/badge/release-1.14-blue)](https://github.com/samuel-santos-engineer/AIQuantTradingResearch/milestone/65)
