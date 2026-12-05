@@ -677,34 +677,143 @@ def _marker_archive(raw):
 
 
 def _wipe(raw):
-    raw[:] = bytes(len(raw))
+    zeros = bytes(4096)
+    for offset in range(0, len(raw), len(zeros)):
+        size = min(len(zeros), len(raw) - offset)
+        raw[offset:offset + size] = zeros[:size]
+
+
+def _wait_io(handle, deadline, *, writing=False):
+    import select
+
+    remaining = _remaining(deadline)
+    readable, writable, _ = select.select([] if writing else [handle], [handle] if writing else [], [], remaining)
+    if not (writable if writing else readable):
+        raise TimeoutError("qualification I/O deadline expired")
+    _remaining(deadline)
+
+
+def _write_all(handle, value, deadline, write):
+    with memoryview(value) as pending:
+        offset = 0
+        while offset < len(pending):
+            _wait_io(handle, deadline, writing=True)
+            try:
+                count = write(pending[offset:])
+            except BlockingIOError:
+                continue
+            _require(count > 0, "qualification stream closed during write")
+            offset += count
+    _remaining(deadline)
+
+
+def _socket_read(sock, size, deadline):
+    while True:
+        _wait_io(sock, deadline)
+        try:
+            return sock.recv(size)
+        except BlockingIOError:
+            continue
+
+
+def _close_socket(sock):
+    import socket
+
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    finally:
+        sock.close()
+
+
+class _EngineStream:
+    """Expose deadline-bound socket reads to the standard HTTP parser."""
+
+    def __init__(self, sock, deadline):
+        self.sock = sock
+        self.deadline = deadline
+        self.header_bytes = 16_384
+
+    def makefile(self, *args, **kwargs):
+        import io
+
+        stream = self
+
+        class Reader(io.RawIOBase):
+            def readable(self):
+                return True
+
+            def readinto(self, buffer):
+                if stream.header_bytes is not None:
+                    _require(stream.header_bytes > 0, "Engine headers exceed bound")
+                with memoryview(buffer) as view:
+                    target = view if stream.header_bytes is None else view[:stream.header_bytes]
+                    while True:
+                        _wait_io(stream.sock, stream.deadline)
+                        try:
+                            count = stream.sock.recv_into(target)
+                            break
+                        except BlockingIOError:
+                            continue
+                if stream.header_bytes is not None:
+                    stream.header_bytes -= count
+                return count
+
+        return io.BufferedReader(Reader(), buffer_size=8192)
 
 
 class Engine:
-    """Docker Engine operations on a connection provided by the trusted host.
+    """Use only the preauthorized Linux Engine socket supplied by the host."""
 
-    The factory takes a remaining-time timeout in seconds and returns an
-    HTTPConnection for the already authorized daemon. No daemon discovery,
-    address selection, credential loading or container creation happens here.
-    """
-
-    def __init__(self, connection_factory, api_version):
+    def __init__(self, socket_path, api_version):
+        _require(type(socket_path) is str and socket_path.startswith("/") and "\0" not in socket_path,
+                 "missing authorized Engine socket")
         _require(type(api_version) is str and re.fullmatch(r"v[0-9]+\.[0-9]+", api_version),
                  "invalid Engine API version")
-        self._connection_factory = connection_factory
+        self._socket_path = socket_path
         self._api = "/" + api_version
 
+    def _connect(self, deadline):
+        import errno
+        import socket
+
+        _remaining(deadline)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.setblocking(False)
+        try:
+            status = sock.connect_ex(self._socket_path)
+            if status in (errno.EAGAIN, errno.EINPROGRESS, errno.EALREADY):
+                _wait_io(sock, deadline, writing=True)
+                status = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            _require(status == 0, "Engine connection refused")
+            _remaining(deadline)
+            return sock
+        except BaseException:
+            _close_socket(sock)
+            raise
+
     def _exchange(self, method, endpoint, deadline, limit, body=None):
-        connection = self._connection_factory(_remaining(deadline))
+        sock = self._connect(deadline)
         raw = bytearray()
         try:
-            headers = {"Accept-Encoding": "identity", "Connection": "close"}
+            headers = [
+                f"{method} {self._api}{endpoint} HTTP/1.1", "Host: localhost",
+                "Accept-Encoding: identity", "Connection: close",
+            ]
             if body is not None:
-                headers["Content-Type"] = "application/x-tar"
-            connection.request(method, self._api + endpoint, body=body, headers=headers)
-            with connection.getresponse() as response:
-                lengths = [value for key, value in response.getheaders() if key.lower() == "content-length"]
-                encodings = [value for key, value in response.getheaders() if key.lower() == "transfer-encoding"]
+                headers.extend(("Content-Type: application/x-tar", f"Content-Length: {len(body)}"))
+            elif method == "POST":
+                headers.append("Content-Length: 0")
+            _write_all(sock, ("\r\n".join(headers) + "\r\n\r\n").encode("ascii"), deadline, sock.send)
+            if body is not None:
+                _write_all(sock, body, deadline, sock.send)
+            stream = _EngineStream(sock, deadline)
+            with http.client.HTTPResponse(stream, method=method) as response:
+                response.begin()
+                stream.header_bytes = None
+                lengths = response.headers.get_all("Content-Length", [])
+                encodings = response.headers.get_all("Transfer-Encoding", [])
                 _require(response.getheader("Content-Encoding", "identity") == "identity"
                          and len(lengths) <= 1 and (not encodings or encodings == ["chunked"] and not lengths),
                          "unexpected Engine response framing")
@@ -712,9 +821,7 @@ class Engine:
                     _require(re.fullmatch(r"[0-9]{1,9}", lengths[0]) and int(lengths[0]) <= limit,
                              "Engine body exceeds wire limit")
                 while True:
-                    remaining = _remaining(deadline)
-                    if connection.sock is not None:
-                        connection.sock.settimeout(remaining)
+                    _remaining(deadline)
                     chunk = response.read(min(8192, limit + 1 - len(raw)))
                     if not chunk:
                         break
@@ -727,7 +834,7 @@ class Engine:
             _wipe(raw)
             raise
         finally:
-            connection.close()
+            _close_socket(sock)
 
     def _control(self, method, endpoint, deadline, statuses, limit=4096):
         status, raw = self._exchange(method, endpoint, deadline, limit)
@@ -804,6 +911,9 @@ def _native_exit(engine, container, deadline):
              and type(waited["StatusCode"]) is int and waited["StatusCode"] == state["ExitCode"],
              "unconfirmed or contradictory native exit")
     _require(waited.get("Error") is None or waited["Error"] == {"Message": ""}, "native wait failed")
+    _require(type(state["OOMKilled"]) is bool and type(state["Error"]) is str,
+             "ambiguous native exit facts")
+    _remaining(deadline)
     return state
 
 
@@ -821,6 +931,7 @@ def _transfer(engine, identity, slot, deadline):
         report = engine.get_archive(container, _REPORT, deadline, _REPORT_BYTES)
         _validate_pair(frame, report, identity, slot)
         engine.put_marker(container, _ack_bytes(slot.nonce, _sha(frame), _sha(report)), deadline)
+        _remaining(deadline)
         return frame, report
     except BaseException:
         _wipe(frame)
@@ -841,12 +952,17 @@ class Limits:
     daemon_transfer_bytes: int
     comparison_seconds: float
     comparison_bytes: int
+    confirm_stop_seconds: float
+    cancel_seconds: float
 
     def __post_init__(self):
         seconds = (self.shutdown_seconds, self.cleanup_seconds, self.retention_seconds,
-                   self.transfer_seconds, self.comparison_seconds)
+                   self.transfer_seconds, self.comparison_seconds, self.confirm_stop_seconds, self.cancel_seconds)
         _require(all(type(value) in (int, float) and math.isfinite(value) and value > 0 for value in seconds)
-                 and self.shutdown_seconds + self.transfer_seconds <= _WALL_SECONDS,
+                 and self.shutdown_seconds + self.transfer_seconds <= _WALL_SECONDS
+                 and self.confirm_stop_seconds < self.shutdown_seconds
+                 and 2 * self.cancel_seconds < self.cleanup_seconds
+                 and 5 * self.cancel_seconds < self.comparison_seconds,
                  "invalid supervisor deadlines")
         _require(all(type(value) is int and value > 0 for value in (
             self.host_transfer_bytes, self.daemon_transfer_bytes, self.comparison_bytes,
@@ -865,11 +981,13 @@ class Preflight:
     cumulative_cpu_seconds: int
     fixed_isolation_verified: bool
     monitoring_ready: bool
+    selected_daemon_transport_verified: bool
 
     def validate(self, identity, slot):
         _require(self.identity == identity and self.container_id == slot.container_id
-                 and self.fixed_isolation_verified is True and self.monitoring_ready is True,
-                 "missing verified isolation or resource monitoring")
+                 and self.fixed_isolation_verified is True and self.monitoring_ready is True
+                 and self.selected_daemon_transport_verified is True,
+                 "missing isolation, monitoring or selected-daemon transport proof")
         observed = (self.cpu_count, self.memory_bytes, self.swap_bytes, self.cumulative_cpu_seconds)
         _require(all(type(value) is int for value in observed)
                  and observed == (1, _MEMORY_BYTES, 0, _CPU_SECONDS), "effective resource limits differ")
@@ -890,6 +1008,13 @@ class Observation:
     host_transfer_peak_bytes: int
     daemon_transfer_peak_bytes: int
 
+    def sanitized(self):
+        return {
+            key: value for key, value in vars(self).items()
+            if key != "container_id" and (type(value) is bool
+                                         or type(value) in (int, float) and 0 <= value <= 2**64 - 1)
+        }
+
     def validate(self, slot, limits):
         _require(self.container_id == slot.container_id and self.covered_through_stop is True
                  and self.single_threaded_pools is True, "incomplete resource observations")
@@ -905,175 +1030,339 @@ class Observation:
 
 
 class QualificationFailure(Exception):
-    """A fixed, sanitized supervisor disposition."""
+    """Preserve the first failure and attach only fixed, sanitized facts."""
 
-    def __init__(self, stage, residue=False, evidence=None):
+    def __init__(self, stage, *, residue=False, evidence=None):
         self.stage = stage
         self.residue = residue
         self.evidence = {} if evidence is None else evidence
+        self.recovery = {}
         super().__init__(stage)
 
 
-def _bounded(action, deadline, discard=None):
-    """Leave the shutdown path available even when a client operation hangs."""
-    from threading import Event, Lock, Thread
+class _UnconfirmedCancellation(RuntimeError):
+    pass
 
-    complete = Event()
-    lock = Lock()
-    result = []
-    expired = False
 
-    def call():
-        try:
-            value = action()
-            outcome = True, value
-        except TimeoutError:
-            outcome = False, TimeoutError("bounded supervisor operation expired")
-        except BaseException:
-            outcome = False, None
-        with lock:
-            if expired:
-                if outcome[0] and discard is not None:
-                    discard(outcome[1])
-            else:
-                result.append(outcome)
-            complete.set()
+def _host_message(sock, payload, deadline):
+    request = _canonical(payload)
+    _require(0 < len(request) <= 8192, "host request exceeds control bound")
+    _write_all(sock, len(request).to_bytes(4, "big"), deadline, sock.send)
+    _write_all(sock, request, deadline, sock.send)
 
+    def read_exact(size):
+        parts = bytearray()
+        while len(parts) < size:
+            chunk = _socket_read(sock, size - len(parts), deadline)
+            _require(bool(chunk), "incomplete host receipt")
+            parts.extend(chunk)
+        return parts
+
+    size = int.from_bytes(read_exact(4), "big")
+    _require(0 < size <= 8192, "host receipt exceeds control bound")
+    raw = read_exact(size)
     _remaining(deadline)
-    Thread(target=call, daemon=True).start()
-    complete.wait(max(0, deadline - time.monotonic()))
-    with lock:
-        if not result or time.monotonic() >= deadline:
-            expired = True
-            if result and result[0][0] and discard is not None:
-                discard(result[0][1])
-            raise TimeoutError("bounded supervisor operation expired")
-        success, value = result[0]
-    if not success and value is not None:
-        raise value
-    _require(success, "bounded supervisor operation rejected")
-    return value
+    receipt = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_number)
+    _require(_canonical(receipt) == raw, "noncanonical host receipt")
+    return receipt
 
 
-def _discard_pair(pair):
-    for raw in pair:
-        _wipe(raw)
+class HostOperation:
+    """One pre-opened request and independent cancellation channel.
+
+    The selected-host adapter must bind both channels to a single operation.
+    Its adapter may report quiescence only after joining or terminating every
+    task of that operation, including children and partial launches. The
+    separate cancel channel fences the operation even if its request has not
+    been fully received. Setup of these capabilities requires separate scope.
+    Only bounded control facts cross the channels.
+    """
+
+    def __init__(self, request_socket, cancel_socket):
+        import socket
+
+        _require(request_socket is not cancel_socket
+                 and all(isinstance(sock, socket.socket) for sock in (request_socket, cancel_socket)),
+                 "operation requires independent connected sockets")
+        for sock in (request_socket, cancel_socket):
+            sock.setblocking(False)
+        self._request = request_socket
+        self._cancel = cancel_socket
+
+    def close(self):
+        request, cancel = self._request, self._cancel
+        self._request = self._cancel = None
+        try:
+            if request is not None:
+                _close_socket(request)
+        finally:
+            if cancel is not None:
+                _close_socket(cancel)
+
+    def run(self, command, arguments, deadline, cancel_seconds):
+        work_end = deadline - cancel_seconds
+        try:
+            _remaining(work_end)
+        except TimeoutError:
+            self.close()
+            raise
+        try:
+            try:
+                response = _host_message(
+                    self._request, {"operation": command, "arguments": arguments}, work_end,
+                )
+                _keys(response, ("ok", "quiescent", "disposed", "result"))
+                _require(response["quiescent"] is True and response["disposed"] is True
+                         and type(response["ok"]) is bool, "host operation completion unverified")
+                _remaining(work_end)
+            except BaseException:
+                _close_socket(self._request)
+                self._request = None
+                try:
+                    proof = _host_message(self._cancel, {"cancel": True}, deadline)
+                    _matches(proof, {"quiescent": True, "disposed": True})
+                    _remaining(deadline)
+                except BaseException:
+                    raise _UnconfirmedCancellation("host cancellation or disposal unverified") from None
+                raise
+            _require(response["ok"], "host operation rejected")
+            return response["result"]
+        finally:
+            self.close()
 
 
-def _stop_container(engine, container, deadline):
-    # A failed stop request still requires a native state check. The client
-    # used for shutdown is independent of the client that may have stalled.
+class HostOperations:
+    """Pre-opened capabilities keyed by (slot number, operation name).
+
+    Slot zero identifies the shared comparator. The adapter supplies
+    preflight, collect, cleanup, and ownership-aware discard for each slot.
+    Comparator capabilities are launch, join and abort. Launch must attest
+    isolation and bind the supplied pipes to one specific native process.
+    Join reports native exit, reaping, closed pipes and verified disposal.
+    Abort fences launch, closes remaining endpoints, terminates and reaps
+    the same process or proves that it never started. A failed preflight
+    discard may remove only registrants the adapter verifies belong to this
+    task, and confirms that prior operation work cannot mutate them later.
+    """
+
+    def __init__(self, operations):
+        self._operations = dict(operations)
+        expected = {(slot, name) for slot in (1, 2) for name in ("preflight", "collect", "cleanup", "discard")}
+        expected.update((0, name) for name in ("launch", "join", "abort"))
+        _require(self._operations.keys() == expected
+                 and all(type(value) is HostOperation for value in self._operations.values())
+                 and len({id(value) for value in self._operations.values()}) == len(expected),
+                 "host lifecycle adapter unavailable")
+        endpoints = [sock.fileno() for op in self._operations.values() for sock in (op._request, op._cancel)]
+        _require(all(fd >= 0 for fd in endpoints) and len(set(endpoints)) == len(endpoints),
+                 "host operation channels are not exclusive")
+
+    def run(self, slot, command, arguments, deadline, reserve):
+        operation = self._operations.pop((slot, command))
+        return operation.run(command, arguments, deadline, reserve)
+
+    def close(self):
+        failed = False
+        while self._operations:
+            _, operation = self._operations.popitem()
+            try:
+                operation.close()
+            except OSError:
+                failed = True
+        if failed:
+            raise OSError("host control closure not confirmed")
+
+
+class _PrivatePairs:
+    def __init__(self, deadline):
+        self.deadline = deadline
+        self.pairs = []
+        self.discarded = False
+
+    def limit(self, deadline):
+        if self.discarded:
+            return deadline
+        limit = min(deadline, self.deadline)
+        if time.monotonic() >= self.deadline:
+            self.discard()
+            raise TimeoutError("private evidence retention expired")
+        return limit
+
+    def add(self, pair):
+        self.pairs.append(pair)
+        self.limit(self.deadline)
+
+    def discard(self):
+        for pair in self.pairs:
+            for raw in pair:
+                _wipe(raw)
+        self.pairs.clear()
+        self.discarded = True
+
+
+def _stop_container(engine, container, deadline, confirmation_seconds):
+    # A stalled kill request cannot consume the time for native wait/inspect.
     try:
-        engine.stop(container, deadline)
+        engine.stop(container, deadline - confirmation_seconds)
     except (OSError, ValueError, http.client.HTTPException):
         pass
     return _native_exit(engine, container, deadline)
 
 
-def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, retention_deadline):
-    """Return private bytes only after transfer, native success and cleanup.
+def _from_receipt(kind, raw):
+    _keys(raw, kind.__dataclass_fields__)
+    return kind(**raw)
 
-    The trusted host supplies preflight, sampling and staging cleanup for its
-    own resources. Preflight returns Preflight after checking ownership,
-    effective limits, fresh staging, immutable pins and the owner-approved
-    slot launch configuration. Collection returns Observation.
-    Cleanup must verify absence of task staging and all task-owned residue.
-    """
+
+def _preflight(slot, identity, host, deadline, reserve):
+    from dataclasses import asdict
+
+    result = host.run(
+        slot.number, "preflight", {"slot": asdict(slot), "identity": asdict(identity)},
+        deadline, reserve,
+    )
+    _keys(result, Preflight.__dataclass_fields__)
+    observed = Preflight(**{**result, "identity": _from_receipt(Identity, result["identity"])})
+    observed.validate(identity, slot)
+
+
+def _host_slot(host, slot, command, deadline, reserve):
+    return host.run(slot.number, command, {"container": slot.container_id}, deadline, reserve)
+
+
+def _recovery(failure, stage, error=None):
+    if failure is None:
+        failure = QualificationFailure(stage)
+    if error is None:
+        outcome = "confirmed"
+    elif isinstance(error, _UnconfirmedCancellation):
+        outcome = "unconfirmed"
+    elif isinstance(error, TimeoutError):
+        outcome = "expired"
+    else:
+        outcome = "failed"
+    failure.recovery[stage] = outcome
+    if outcome != "confirmed" and stage in ("nativeStop", "containerRemoval", "stagingCleanup",
+                                             "rejectedPreflightDiscard", "unusedSlotDiscard",
+                                             "comparatorDisposal", "hostControlClosure"):
+        failure.residue = True
+    if outcome == "unconfirmed":
+        failure.residue = True
+    return failure
+
+
+def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
     container = slot.container_id
-    preflight_deadline = min(retention_deadline, time.monotonic() + limits.cleanup_seconds)
-    stage = "preflight"
-    pair = None
-    owned = started = stopped = clean = False
-    watchdog_fired = False
-    native_state = None
-    start = transfer_wall = host_wall = 0.0
+    reserve = limits.cancel_seconds
+    preflight_end = time.monotonic() + limits.cleanup_seconds
     try:
-        observed = _bounded(lambda: host.preflight(slot, ledger.identity, preflight_deadline),
-                            preflight_deadline)
-        _require(type(observed) is Preflight, "missing host preflight evidence")
-        observed.validate(ledger.identity, slot)
-        owned = True
-
+        _preflight(slot, ledger.identity, host, private.limit(preflight_end), reserve)
         start = time.monotonic()
-        wall_deadline = start + _WALL_SECONDS
-        operation_deadline = min(wall_deadline - limits.shutdown_seconds, retention_deadline)
-        stage = "start"
-        started = True
-        _bounded(lambda: engine.start(container, operation_deadline), operation_deadline)
+        wall_end = start + _WALL_SECONDS
+        deadline = private.limit(wall_end - limits.shutdown_seconds)
+    except (Exception, KeyboardInterrupt) as error:
+        private.discard()
+        failure = _recovery(QualificationFailure("preflight"), "preflight", error)
+        discard_end = time.monotonic() + limits.cleanup_seconds
+        try:
+            _require(_host_slot(host, slot, "discard", discard_end, reserve) is True,
+                     "rejected preflight disposal not confirmed")
+        except Exception as recovery_error:
+            _recovery(failure, "rejectedPreflightDiscard", recovery_error)
+        else:
+            _recovery(failure, "rejectedPreflightDiscard")
+        raise failure from None
 
+    state = stopped_at = None
+    transfer_wall = None
+    observation_summary = None
+    removed = staging_clean = False
+    watchdog_fired = False
+    failure = None
+    stage = "start"
+    try:
+        engine.start(container, deadline)
         stage = "transfer"
         transfer_start = time.monotonic()
-        transfer_deadline = min(operation_deadline, transfer_start + limits.transfer_seconds)
-        pair = _bounded(lambda: _transfer(engine, ledger.identity, slot, transfer_deadline),
-                        transfer_deadline, _discard_pair)
+        pair = _transfer(engine, ledger.identity, slot, min(deadline, transfer_start + limits.transfer_seconds))
+        private.add(pair)
         transfer_wall = time.monotonic() - transfer_start
 
         stage = "native-exit"
-        native_state = _bounded(lambda: _native_exit(engine, container, operation_deadline), operation_deadline)
-        stopped = True
-        host_wall = time.monotonic() - start
-        if native_state["OOMKilled"] is True:
+        state = _native_exit(engine, container, deadline)
+        stopped_at = time.monotonic()
+        if state["OOMKilled"] is True:
             stage = "oom"
-        _require(native_state["ExitCode"] == 0 and native_state["OOMKilled"] is False
-                 and native_state["Error"] == "", "unsuccessful native exit")
-
-        stage = "resources"
-        metrics_deadline = min(retention_deadline, time.monotonic() + limits.cleanup_seconds)
-        observation = _bounded(lambda: host.collect(slot, metrics_deadline), metrics_deadline)
-        _require(type(observation) is Observation, "missing resource evidence")
-        observation.validate(slot, limits)
-        stage = "admitted"
-    except Exception as error:
-        if isinstance(error, TimeoutError) and started and not stopped:
-            watchdog_fired = True
-            stage = "watchdog"
-        if pair is not None:
-            _discard_pair(pair)
-            pair = None
-    finally:
-        if started and not stopped:
+        _require(stopped_at < wall_end and state["ExitCode"] == 0 and state["OOMKilled"] is False
+                 and state["Error"] == "", "unsuccessful native exit")
+    except (Exception, KeyboardInterrupt) as error:
+        private.discard()
+        watchdog_fired = isinstance(error, TimeoutError) and stopped_at is None
+        failure = QualificationFailure("watchdog" if watchdog_fired else stage)
+        if stopped_at is None:
             try:
-                native_state = _bounded(lambda: _stop_container(shutdown_engine, container, wall_deadline),
-                                        wall_deadline)
-                stopped = True
-                host_wall = time.monotonic() - start
-            except Exception:
-                stopped = False
-        if owned and (stopped or not started):
-            cleanup_deadline = time.monotonic() + limits.cleanup_seconds
+                state = _stop_container(shutdown_engine, container, wall_end, limits.confirm_stop_seconds)
+                stopped_at = time.monotonic()
+            except Exception as stop_error:
+                _recovery(failure, "nativeStop", stop_error)
+            else:
+                _recovery(failure, "nativeStop")
 
-            def cleanup():
-                shutdown_engine.remove(container, cleanup_deadline)
-                return host.cleanup(slot, cleanup_deadline)
+    def cleanup_limit(phase_end):
+        nonlocal failure
+        try:
+            return private.limit(phase_end)
+        except TimeoutError as error:
+            failure = _recovery(failure, "privateRetention", error)
+            return phase_end
 
-            try:
-                clean = _bounded(cleanup, cleanup_deadline) is True
-            except Exception:
-                clean = False
-        if not clean and pair is not None:
-            _discard_pair(pair)
-            pair = None
-    disposition = {
-        "slot": slot.number, "watchdogFired": watchdog_fired, "nativeStopConfirmed": stopped,
-        "cleanupConfirmed": clean, "hostSecondsThroughStop": host_wall if stopped else None,
-        "nativeExitCode": native_state["ExitCode"] if native_state else None,
-        "oomKilled": native_state.get("OOMKilled") is True if native_state else None,
-    }
-    if not owned:
-        raise QualificationFailure("preflight", residue=True, evidence=disposition)
-    if not clean:
-        reason = "cleanup" if stopped or not started else "unconfirmed-stop"
-        raise QualificationFailure(reason, residue=True, evidence=disposition)
-    if pair is None:
-        raise QualificationFailure(stage, evidence=disposition)
-    if time.monotonic() >= retention_deadline:
-        _discard_pair(pair)
-        raise QualificationFailure("retention")
+    if stopped_at is not None:
+        cleanup_end = stopped_at + limits.cleanup_seconds
+        # Leave a share of the one post-stop window for removal and staging.
+        collect_end = stopped_at + limits.cleanup_seconds / 2
+        try:
+            measured = _host_slot(host, slot, "collect", cleanup_limit(collect_end), reserve)
+            observation = _from_receipt(Observation, measured)
+            observation_summary = observation.sanitized()
+            observation.validate(slot, limits)
+        except Exception as error:
+            private.discard()
+            failure = _recovery(failure, "throughStopCollection", error)
+
+        try:
+            shutdown_engine.remove(container, cleanup_limit(cleanup_end))
+            removed = True
+        except Exception as error:
+            private.discard()
+            failure = _recovery(failure, "containerRemoval", error)
+
+        try:
+            _require(_host_slot(host, slot, "cleanup", cleanup_limit(cleanup_end), reserve) is True,
+                     "staging cleanup not confirmed")
+            staging_clean = True
+        except Exception as error:
+            private.discard()
+            failure = _recovery(failure, "stagingCleanup", error)
+
     evidence = {
-        key: value for key, value in vars(observation).items()
-        if key not in ("container_id", "covered_through_stop", "single_threaded_pools")
+        "slot": slot.number, "watchdogFired": watchdog_fired, "nativeStopConfirmed": stopped_at is not None,
+        "hostSecondsThroughStop": None if stopped_at is None else stopped_at - start,
+        "nativeExitCode": None if state is None or not 0 <= state["ExitCode"] <= 255 else state["ExitCode"],
+        "oomKilled": None if state is None else state["OOMKilled"] is True,
+        "nativeErrorPresent": None if state is None else state.get("Error") != "",
+        "transferWallSeconds": transfer_wall, "throughStop": observation_summary,
+        "containerRemovalConfirmed": removed, "stagingCleanupConfirmed": staging_clean,
     }
-    return pair, {**evidence, "hostWallSeconds": host_wall, "transferWallSeconds": transfer_wall}
+    if failure is not None:
+        failure.evidence.update(evidence)
+        raise failure from None
+    try:
+        private.limit(cleanup_end)
+        _remaining(min(cleanup_end, private.deadline))
+    except TimeoutError:
+        private.discard()
+        raise QualificationFailure("post-stop-deadline", evidence=evidence) from None
+    return evidence
 
 
 def _comparison_result(raw, limits):
@@ -1103,84 +1392,171 @@ def _comparison_result(raw, limits):
     return result
 
 
+class ComparatorPipes:
+    """One-shot anonymous input and output owned directly by the supervisor."""
+
+    def __init__(self, input_fd, output_fd):
+        import fcntl
+
+        _require(type(input_fd) is int and type(output_fd) is int
+                 and input_fd >= 0 and output_fd >= 0 and input_fd != output_fd,
+                 "comparator pipes unavailable")
+        for fd, mode in ((input_fd, os.O_WRONLY), (output_fd, os.O_RDONLY)):
+            _require(stat.S_ISFIFO(os.fstat(fd).st_mode)
+                     and re.fullmatch(r"pipe:\[[0-9]+\]", os.readlink(f"/proc/self/fd/{fd}"))
+                     and fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE == mode,
+                     "comparator needs anonymous pipes")
+            os.set_inheritable(fd, False)
+            os.set_blocking(fd, False)
+        self.input_fd = input_fd
+        self.output_fd = output_fd
+
+    def _close_input(self):
+        if self.input_fd is not None:
+            fd, self.input_fd = self.input_fd, None
+            os.close(fd)
+
+    def close(self):
+        try:
+            self._close_input()
+        finally:
+            if self.output_fd is not None:
+                fd, self.output_fd = self.output_fd, None
+                os.close(fd)
+
+    def exchange(self, ledger_raw, pairs, deadline):
+        for part in _comparison_chunks(ledger_raw, pairs):
+            _write_all(self.input_fd, part, deadline, lambda view: os.write(self.input_fd, view))
+        self._close_input()
+        response = bytearray()
+        while True:
+            _wait_io(self.output_fd, deadline)
+            try:
+                part = os.read(self.output_fd, 2049 - len(response))
+            except BlockingIOError:
+                continue
+            if not part:
+                _remaining(deadline)
+                return bytes(response)
+            response.extend(part)
+            _require(len(response) <= 2048, "comparator response exceeds control bound")
+
+
+def _run_comparator(ledger, limits, host, pipes, private):
+    from dataclasses import asdict
+
+    reserve = limits.cancel_seconds
+    launched = False
+    token = None
+    try:
+        deadline = private.limit(time.monotonic() + limits.comparison_seconds)
+        work_end = deadline - 4 * reserve
+        join_end = deadline - 2 * reserve
+        _remaining(work_end)
+        launched = True
+        started = host.run(0, "launch", {
+            "memoryBytes": limits.comparison_bytes, "wallSeconds": limits.comparison_seconds,
+        }, work_end, reserve)
+        _keys(started, ("token", "isolated", "privatePipesBound"))
+        _require(_hex(started["token"], 32) and started["isolated"] is True
+                 and started["privatePipesBound"] is True, "unverified comparator launch")
+        token = started["token"]
+        raw = pipes.exchange(_canonical(asdict(ledger)), private.pairs, work_end)
+        pipes.close()
+
+        joined = host.run(0, "join", {"token": token}, join_end, reserve)
+        _matches(joined, {"token": token, "exitCode": 0, "reaped": True,
+                           "pipesClosed": True, "privateDisposed": True})
+        result = _comparison_result(raw, limits)
+        _require(not result["reportBytesEqual"] or result["reportSha256"] == _sha(private.pairs[0][1]),
+                 "comparator report identity differs")
+        _remaining(deadline)
+    except (Exception, KeyboardInterrupt) as error:
+        failure = _recovery(QualificationFailure("comparison"), "comparatorRun", error)
+        # No further writes are possible after closing our pipe ends.
+        private.discard()
+        try:
+            pipes.close()
+        except OSError as close_error:
+            _recovery(failure, "comparatorDisposal", close_error)
+        if launched:
+            try:
+                disposed = host.run(0, "abort", {"token": token}, deadline, reserve)
+                _matches(disposed, {"fenced": True, "reapedOrAbsent": True,
+                                    "pipesClosed": True, "privateDisposed": True})
+            except Exception as abort_error:
+                _recovery(failure, "comparatorDisposal", abort_error)
+            else:
+                _recovery(failure, "comparatorDisposal")
+        raise failure from None
+    finally:
+        private.discard()
+    return result
+
+
 class Supervisor:
-    """One attempt across the two predeclared, task-owned containers.
+    """One attempt across predeclared task-owned containers and capabilities."""
 
-    The host provides its authorized Engine connections, effective resource
-    observations and staging cleanup. It also launches compare with -I -B
-    and the predeclared bounds in a separate, read-only staging root. Only
-    the supervisor writes the comparator's private anonymous input stream.
-    No host staging paths or daemon credentials are chosen by this module.
-    """
-
-    def __init__(self, ledger, limits, engine, shutdown_engine, host):
+    def __init__(self, ledger, limits, engine, shutdown_engine, host, comparator_pipes):
         from threading import Lock
 
         _require(engine is not shutdown_engine, "shutdown requires an independent connection")
+        _require(type(host) is HostOperations and type(comparator_pipes) is ComparatorPipes,
+                 "selected-host lifecycle adapter unavailable")
         self.ledger = ledger
         self.limits = limits
         self.engine = engine
         self.shutdown_engine = shutdown_engine
         self.host = host
+        self.comparator_pipes = comparator_pipes
         self._used = False
         self._lock = Lock()
 
     def run(self):
-        from dataclasses import asdict
-
         with self._lock:
             _require(not self._used, "qualification slots already consumed")
             self._used = True
-        private = []
-        unattempted = list(self.ledger.slots)
+        private = _PrivatePairs(time.monotonic() + self.limits.retention_seconds)
         observations = []
-        comparator_started = False
-        retention_deadline = time.monotonic() + self.limits.retention_seconds
+        unattempted = list(self.ledger.slots)
+        primary = None
         try:
             while unattempted:
                 slot = unattempted.pop(0)
-                pair, evidence = _admit_slot(
-                    self.ledger, slot, self.limits, self.engine, self.shutdown_engine,
-                    self.host, retention_deadline,
+                evidence = _admit_slot(
+                    self.ledger, slot, self.limits, self.engine, self.shutdown_engine, self.host, private,
                 )
-                private.append(pair)
                 observations.append(evidence)
-            ledger_raw = _canonical(asdict(self.ledger))
-            compare_deadline = min(retention_deadline, time.monotonic() + self.limits.comparison_seconds)
-            comparator_started = True
-            try:
-                raw = _bounded(lambda: self.host.compare(
-                    _comparison_chunks(ledger_raw, private), self.limits, compare_deadline,
-                ), compare_deadline)
-                result = _comparison_result(raw, self.limits)
-                digest = _sha(private[0][1])
-                _require(not result["reportBytesEqual"] or result["reportSha256"] == digest,
-                         "comparator report identity differs")
-            except Exception:
-                raise QualificationFailure("comparison") from None
+            result = _run_comparator(self.ledger, self.limits, self.host, self.comparator_pipes, private)
+        except QualificationFailure as error:
+            primary = error
+        except (Exception, KeyboardInterrupt) as error:
+            primary = _recovery(QualificationFailure("supervisor"), "supervisor", error)
+            primary.residue = True
         finally:
-            for pair in private:
-                _discard_pair(pair)
-            private.clear()
-            if unattempted:
+            private.discard()
+            try:
+                self.comparator_pipes.close()
+            except OSError as error:
+                primary = _recovery(primary, "comparatorDisposal", error)
+            for slot in unattempted:
+                deadline = time.monotonic() + self.limits.cleanup_seconds
                 try:
-                    deadline = time.monotonic() + self.limits.cleanup_seconds
-                    # The host verifies ownership before removing unused staging
-                    # or a precreated container for a slot that never started.
-                    unused = tuple(unattempted)
-                    disposed = _bounded(lambda: self.host.discard_unused(unused, deadline), deadline)
-                    _require(disposed is True, "unused staging cleanup not confirmed")
-                except Exception:
-                    raise QualificationFailure("unused-staging", residue=True) from None
-            if comparator_started:
-                try:
-                    deadline = time.monotonic() + self.limits.cleanup_seconds
-                    disposed = _bounded(lambda: self.host.dispose_comparator(deadline), deadline)
-                    _require(disposed is True, "comparator disposal not confirmed")
-                except Exception:
-                    raise QualificationFailure("private-disposal", residue=True) from None
-                if time.monotonic() >= retention_deadline:
-                    raise QualificationFailure("retention")
+                    result = _host_slot(self.host, slot, "discard", deadline, self.limits.cancel_seconds)
+                    _require(result is True, "unused slot cleanup not confirmed")
+                except Exception as error:
+                    primary = _recovery(primary, "unusedSlotDiscard", error)
+                else:
+                    if primary is not None:
+                        _recovery(primary, "unusedSlotDiscard")
+            try:
+                self.host.close()
+            except OSError as error:
+                primary = _recovery(primary, "hostControlClosure", error)
+        if primary is not None:
+            if observations:
+                primary.evidence["priorAdmittedSlots"] = observations
+            raise primary from None
         return {"comparison": result, "slots": observations, "privateDisposed": True}
 
 
