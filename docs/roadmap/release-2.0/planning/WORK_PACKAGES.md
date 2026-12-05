@@ -22,12 +22,13 @@ Four proposed future phases, not four approved PRs or scheduled commitments. No 
 
 Freeze exact feature columns/units, target availability/purge, metric/rounding/one-class rules, report schema/size/hash policy, offline invocation, failures/UI and evidence. Explicitly select or reject the milestone-preferred model.
 
-### WP02 bounded offline evaluator and independent tests
+### WP02 bounded offline evaluator, independent tests and qualification
 
-- python/evaluation/__init__.py
-- python/evaluation/synthetic_ml_evaluation.py
-- python/evaluation/test_synthetic_ml_evaluation.py
-- docs/roadmap/release-2.0/planning/WP02_EVIDENCE.md
+- WP02-A/#482 owns the accepted package and evaluator at `python/evaluation/__init__.py` and `python/evaluation/synthetic_ml_evaluation.py`.
+- WP02-B/#483 owns the accepted independent tests at `python/evaluation/test_synthetic_ml_evaluation.py`.
+- WP02-C/#486 retains evidence ownership at `docs/roadmap/release-2.0/planning/WP02_EVIDENCE.md`. Its future implementation paths, subject to a separate explicit owner grant, are `eng/qualification/release-2.0/synthetic_ml_qualification.py` and `eng/qualification/release-2.0/test_synthetic_ml_qualification.py`.
+
+WP02-C proceeds serially through independent exact-head amendment review and separate owner acceptance, explicit runner implementation authority, separate explicit invented-fixture execution authority, independent acceptance of the runner and fixture evidence, owner-controlled integration and exact merged commit lock, then separate owner authority for exactly two scored invocations under the evaluation contract. Preserve the accepted fixture-only PASS. Implementation, fixture execution, final qualification and locked execution remain on HOLD pending their respective gates. WP03-B/#487 retains its integration dependencies and all subsequent independent and owner acceptance gates in [IMPLEMENTATION_AUTHORITY.md](IMPLEMENTATION_AUTHORITY.md). Preserve Release 1.15 isolation.
 
 Read the existing generated1h-90D.json plus checked manifest, not private/provider data. No generator/C#/indicator/public bridge/dependency changes. Inline small independent vectors in tests; generated reports are Docker build output, not committed datasets/fixtures. Reject unknown source/root/identity; no network acquisition. If another package/import path is required, stop for amended authority.
 
@@ -44,8 +45,7 @@ Isolated offline report build stage, immutable final JSON asset and separately a
 
 ### WP04 Linux harness and evidence
 
-- eng/qualification/release-2.0/qualify-local.sh
-- eng/qualification/release-2.0/browser_acceptance.py
+- WP04-A/#485 owns `eng/qualification/release-2.0/qualify-local.sh` and `eng/qualification/release-2.0/browser_acceptance.py`.
 - docs/roadmap/release-2.0/planning/WP04_EVIDENCE.md
 
 Linux shell/native browser only; workstation is a Docker host. Browser/CDP tooling availability is unverified; reuse approved existing tools or request a separate dependency decision. No silent browser-framework install or native compatibility work. Registry/development promotion is an operator action under separate authority, never a main-merge trigger. Deployment qualification cannot make incidental code fixes outside its allowlist.
