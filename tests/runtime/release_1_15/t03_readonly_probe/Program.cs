@@ -11,7 +11,10 @@ using System.Text.RegularExpressions;
 
 internal static class Probe
 {
-    private const int RequestLimit = 4 * 1024;
+    // The UTF-8 JSON body and total HTTP headers have separate byte budgets.
+    // HTTP framing and TLS overhead are outside the JSON body count.
+    private const int RequestBodyLimit = 4_096;
+    private const int RequestHeaderLimit = 8_192;
     private const int ResponseLimit = 4 * 1024 * 1024;
     private const int ManifestLimit = 16 * 1024;
     private const int ArtifactLimit = 2 * 1024 * 1024;
@@ -69,8 +72,8 @@ internal static class Probe
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.AddServerHeader = false;
-            k.Limits.MaxRequestBodySize = RequestLimit;
-            k.Limits.MaxRequestHeadersTotalSize = 8192;
+            k.Limits.MaxRequestBodySize = RequestBodyLimit;
+            k.Limits.MaxRequestHeadersTotalSize = RequestHeaderLimit;
             k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(4);
             k.Listen(IPAddress.Loopback, 52731, endpoint => endpoint.UseHttps(cert));
         });
@@ -130,8 +133,8 @@ internal static class Probe
             if (active is { } prior && manifest.Version == prior.Manifest.Version)
                 Require(manifest.Projection == prior.Manifest.Projection, "VERSION_COLLISION");
 
-            // In auto mode CSV must qualify in its own right. SQLite failure may only select
-            // that qualified CSV, and a logical projection mismatch stops both.
+            // Only the SQLite query failure is eligible for fallback. Sidecar and other
+            // validation failures reject activation. CSV must still qualify independently.
             if (mode != "csv")
             {
                 try
@@ -139,7 +142,7 @@ internal static class Probe
                     await VerifyBackend(id, manifest, manifest.Sqlite, "sqlite", staging, attempts, token);
                     selected = "sqlite";
                 }
-                catch (Rejected e) when (mode == "auto" && e.Code is not ("PROJECTION" or "MOUNT" or "SQLITE_WRITE" or "SQLITE_QUERY_ONLY"))
+                catch (Rejected e) when (mode == "auto" && e.Code == "SQLITE_QUERY")
                 {
                     reason = e.Code;
                 }
@@ -173,7 +176,11 @@ internal static class Probe
                 result = "unavailable";
             }
         }
-        catch (Rejected e) { reason = e.Code; }
+        catch (Rejected e)
+        {
+            // Preserve the previous activation, including its validation time and stale state.
+            reason = e.Code;
+        }
         catch (Exception e) when (e is JsonException or DecoderFallbackException or FileNotFoundException)
         { reason = "FORMAT"; }
         catch (OperationCanceledException) { reason = "COLD_LIMIT"; }
@@ -529,7 +536,8 @@ internal static class Probe
         Query? query = null;
         try
         {
-            var body = new byte[RequestLimit + 1];
+            Require(request.ContentLength is null or <= RequestBodyLimit, "REQUEST_TOO_LARGE");
+            var body = new byte[RequestBodyLimit + 1];
             var length = 0;
             while (length < body.Length)
             {
@@ -537,7 +545,7 @@ internal static class Probe
                 if (count == 0) break;
                 length += count;
             }
-            Require(length <= RequestLimit, "REQUEST_TOO_LARGE");
+            Require(length <= RequestBodyLimit, "REQUEST_TOO_LARGE");
             query = ParseQuery(body.AsMemory(0, length));
             var now = Now;
             var snapshot = active;

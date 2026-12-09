@@ -537,6 +537,7 @@ def negative_requests(service):
     error(service.query("BTC/USD", malformed=b'{"instrument":"BTC/USD","instrument":"ETH/USD"}', status=400),
           "MALFORMED_REQUEST")
     error(service.query("BTC/USD", malformed=b"\xff", status=400), "MALFORMED_REQUEST")
+    # This declared body is one byte over the 4,096-byte JSON limit. Headers have a separate ceiling.
     error(service.query("BTC/USD", malformed=b"x" * 4097, status=413), "REQUEST_TOO_LARGE")
     error(service.query("BTC/USD", headers={"Content-Encoding": "gzip"}, status=415), "UNSUPPORTED_MEDIA_TYPE")
     error(service.query("BTC/USD", known={"version": "01"}, status=422), "INVALID_IDENTITY")
@@ -592,7 +593,7 @@ def cases(server, suite_start):
             ("size", "auto", "ARTIFACT_SIZE"), ("manifest-size", "auto", "DELIVERY_SIZE"),
             ("duplicate", "auto", "FORMAT"), ("hash", "csv", "ARTIFACT_HASH"),
             ("untrusted", "auto", "PIN_MISSING"),
-            ("sqlite-schema", "sqlite", "SQLITE_SCHEMA"), ("sidecar", "sqlite", "SQLITE_SIDECAR"),
+            ("sqlite-schema", "sqlite", "SQLITE_SCHEMA"),
             ("row-decimal", "csv", "ROW_DECIMAL"), ("row-order", "csv", "ROW_TIME"),
             ("parity", "auto", "PROJECTION"),
         ]:
@@ -607,6 +608,14 @@ def cases(server, suite_start):
         retry_records(server, reply, "csv-fail", ["transport", "transport"], "projection.csv")
         for symbol in SYMBOLS:
             success(service.query(symbol), symbol, 1, "csv", activation="stale")
+        require((INPUTS / "sidecar/projection.csv").read_bytes() == (INPUTS / "v2/projection.csv").read_bytes(),
+                "sidecar fixture must carry the valid v2 CSV")
+        reply = service.activate("sidecar", "auto", result="rejected", reason="SQLITE_SIDECAR")
+        require(reply["version"] == 1 and [attempt["name"] for attempt in reply["attempts"]] ==
+                ["manifest.json", "projection.sqlite"], "sidecar activated or attempted CSV fallback")
+        for symbol in SYMBOLS:
+            full = success(service.query(symbol), symbol, 1, "csv", activation="stale")
+            success(service.query(symbol, full["identity"]), symbol, 1, "csv", kind="unchanged", activation="stale")
         switch_started = time.monotonic()
         service.send("recover auto")
         try:
