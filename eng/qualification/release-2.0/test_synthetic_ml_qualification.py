@@ -255,8 +255,13 @@ class TransferTests(unittest.TestCase):
         engine.get_archive.side_effect = [None, bytearray(frame), bytearray(report)]
         engine.inspect.return_value = _inspect(ledger.slots[0], running=True)
         engine.put_marker.side_effect = lambda _, marker, deadline: events.append(marker)
-        result = runner._transfer(engine, ledger.identity, ledger.slots[0], time.monotonic() + 3)
-        self.assertEqual(result, (frame, report))
+        deadline = time.monotonic() + 3
+        private = runner._PrivatePairs(deadline)
+        try:
+            result = runner._transfer(engine, ledger.identity, ledger.slots[0], deadline, private)
+            self.assertEqual(result, (frame, report))
+        finally:
+            private.discard()
         self.assertEqual(engine.get_archive.call_count, 3)
         self.assertEqual(events, [runner._ack_bytes(ledger.slots[0].nonce, runner._sha(frame), runner._sha(report))])
 
@@ -273,7 +278,8 @@ class TransferTests(unittest.TestCase):
                 engine.get_archive.side_effect = [frame, report]
             engine.put_marker.side_effect = ValueError()
             with self.subTest(failure=failure), self.assertRaises((OSError, ValueError)):
-                runner._transfer(engine, ledger.identity, ledger.slots[0], time.monotonic() + 3)
+                deadline = time.monotonic() + 3
+                runner._transfer(engine, ledger.identity, ledger.slots[0], deadline, runner._PrivatePairs(deadline))
             self.assertFalse(any(frame))
             if failure != "missing-report":
                 self.assertFalse(any(report))
@@ -313,15 +319,21 @@ class SupervisorTests(unittest.TestCase):
         self.private = [tuple(map(bytearray, _pair(self.ledger, i))) for i in range(2)]
         self.engine.get_archive.side_effect = self._get
 
-        self.preflight = Mock(side_effect=lambda slot, identity: asdict(runner.Preflight(
+        self.preflight = Mock(side_effect=lambda slot, identity, watchdog: asdict(runner.Preflight(
             identity, slot.container_id, 1, 512 * 1024 * 1024, 0, 30, True, True, True,
+            {**watchdog, "armed": True, "independent": True,
+             "exclusiveSupervisor": True, "hardRetentionEnforced": True},
         )))
         self.collect = Mock(side_effect=lambda slot, deadline: asdict(runner.Observation(
             slot.container_id, True, True, 1.0, 50_000_000, 1, 1.5, 60_000_000, 1_000_000, 1_000_000,
+            False, True, True,
         )))
         self.cleanup = Mock(return_value=True)
         self.discard = Mock(return_value=True)
-        self.launch = Mock(return_value={"token": "c" * 32, "isolated": True, "privatePipesBound": True})
+        self.launch = Mock(side_effect=lambda arguments, deadline: {
+            "token": "c" * 32, "isolated": True, "privatePipesBound": True,
+            "ownershipTransferred": True, "expiresAt": arguments["expiresAt"],
+        })
         self.join = Mock(return_value={"token": "c" * 32, "exitCode": 0, "reaped": True,
                                       "pipesClosed": True, "privateDisposed": True})
         self.abort = Mock(return_value={"fenced": True, "reapedOrAbsent": True,
@@ -336,12 +348,12 @@ class SupervisorTests(unittest.TestCase):
     def _slot(self, container_id):
         return next(slot for slot in self.ledger.slots if slot.container_id == container_id)
 
-    def _call(self, index, command, arguments, deadline, reserve):
+    def _call(self, index, command, arguments, deadline, reserve, *, invalidate=None):
         if command in ("launch", "join", "abort"):
             return getattr(self, command)(arguments, deadline)
         slot = self.ledger.slots[index - 1]
         if command == "preflight":
-            return self.preflight(slot, self.ledger.identity)
+            return self.preflight(slot, self.ledger.identity, arguments["watchdog"])
         return getattr(self, command)(slot, deadline)
 
     def _get(self, container_id, path, deadline, limit, **kwargs):
@@ -459,9 +471,14 @@ class SupervisorTests(unittest.TestCase):
         clock = SimpleNamespace(now=100.0)
         collect = self.collect.side_effect
 
+        def late_native_wait(container, deadline):
+            if self._slot(container).number == 2:
+                clock.now = 102.1
+            return {"StatusCode": 0, "Error": None}
+
         def expiring_collect(slot, deadline):
             if slot.number == 2:
-                self.assertEqual(deadline, 101)
+                self.assertEqual(deadline, 103)
                 clock.now = deadline
                 raise TimeoutError()
             return collect(slot, deadline)
@@ -470,16 +487,122 @@ class SupervisorTests(unittest.TestCase):
             if slot.number == 2:
                 self.assert_disposed(0)
                 self.assert_disposed(1)
-                self.assertEqual(deadline, 102)
+                self.assertAlmostEqual(deadline, 104.1)
             return True
 
+        self.engine.wait.side_effect = late_native_wait
         self.collect.side_effect = expiring_collect
         self.cleanup.side_effect = cleanup
         with patch.object(runner.time, "monotonic", side_effect=lambda: clock.now), \
                 self.assertRaises(runner.QualificationFailure) as ctx:
-            self._supervisor(retention_seconds=1).run()
+            self._supervisor(retention_seconds=3, shutdown_seconds=0.75, confirm_stop_seconds=0.25).run()
         self.assertEqual(ctx.exception.stage, "throughStopCollection")
         self.assertEqual(ctx.exception.recovery["throughStopCollection"], "expired")
+        self.launch.assert_not_called()
+
+    def test_expiry_inside_slot_two_pair_validation_wipes_both_slots_before_ack(self):
+        clock = SimpleNamespace(now=100.0)
+        validate = runner._validate_pair
+        checked = 0
+
+        def expiring_validate(frame, report, identity, slot, *, checkpoint):
+            if slot.number == 1:
+                return validate(frame, report, identity, slot, checkpoint=checkpoint)
+
+            def expire_inside_decode():
+                nonlocal checked
+                checked += 1
+                if checked == 3:
+                    clock.now = 115.0
+                try:
+                    checkpoint()
+                except TimeoutError:
+                    self.assert_disposed(0)
+                    self.assert_disposed(1)
+                    raise
+
+            return validate(frame, report, identity, slot, checkpoint=expire_inside_decode)
+
+        with patch.object(runner.time, "monotonic", side_effect=lambda: clock.now), \
+                patch.object(runner, "_validate_pair", side_effect=expiring_validate), \
+                self.assertRaises(runner.QualificationFailure):
+            self._supervisor().run()
+        self.assertEqual(checked, 3)
+        self.engine.put_marker.assert_called_once()
+        self.launch.assert_not_called()
+        self.assert_disposed(0)
+        self.assert_disposed(1)
+
+    def test_watchdog_must_be_armed_before_engine_can_start(self):
+        valid = self.preflight.side_effect
+
+        def not_armed(slot, identity, watchdog):
+            proof = valid(slot, identity, watchdog)
+            self.assertEqual(watchdog["retentionBy"], 115)
+            self.assertLess(watchdog["stopAt"], watchdog["killBy"])
+            self.assertLess(watchdog["killBy"], watchdog["confirmBy"])
+            proof["watchdog"]["armed"] = False
+            return proof
+
+        self.preflight.side_effect = not_armed
+        with patch.object(runner.time, "monotonic", return_value=100.0), \
+                self.assertRaises(runner.QualificationFailure) as ctx:
+            self._supervisor().run()
+        self.assertEqual(ctx.exception.stage, "preflight")
+        self.engine.start.assert_not_called()
+        self.assertEqual([call.args[0].number for call in self.discard.call_args_list], [1, 2])
+
+    def test_short_comparator_window_never_extends_the_retention_lease(self):
+        clock = SimpleNamespace(now=100.0)
+
+        def wait(container, deadline):
+            if self._slot(container).number == 2:
+                clock.now = 113.7
+            return {"StatusCode": 0, "Error": None}
+
+        self.engine.wait.side_effect = wait
+        with patch.object(runner.time, "monotonic", side_effect=lambda: clock.now):
+            result = self._supervisor(shutdown_seconds=0.75, confirm_stop_seconds=0.25).run()
+        self.assertTrue(result["privateDisposed"])
+        arguments, work_deadline = self.launch.call_args.args
+        self.assertEqual(arguments["retentionBy"], 115)
+        self.assertLess(arguments["expiresAt"], arguments["retentionBy"])
+        self.assertLess(work_deadline, arguments["expiresAt"])
+        self.assertGreater(arguments["wallSeconds"], 0)
+        self.assertLessEqual(arguments["wallSeconds"], arguments["retentionBy"] - 113.7)
+        self.assertLess(arguments["wallSeconds"], _limits().comparison_seconds)
+
+    def test_interrupted_recovery_preserves_native_failure_and_attempts_owned_cleanup(self):
+        self.engine.wait.return_value = {"StatusCode": 4, "Error": None}
+        self.engine.inspect.side_effect = lambda container_id, deadline: _inspect(
+            self._slot(container_id), exit_code=4,
+        )
+        self.collect.side_effect = KeyboardInterrupt()
+        self.shutdown.remove.side_effect = KeyboardInterrupt()
+        with self.assertRaises(runner.QualificationFailure) as ctx:
+            self._supervisor().run()
+        failure = ctx.exception
+        self.assertEqual(failure.stage, "native-exit")
+        self.assertEqual(failure.evidence["nativeExitCode"], 4)
+        self.assertTrue(failure.evidence["nativeStopConfirmed"])
+        self.assertTrue(failure.evidence["stagingCleanupConfirmed"])
+        self.assertEqual(failure.recovery["throughStopCollection"], "interrupted")
+        self.assertEqual(failure.recovery["containerRemoval"], "interrupted")
+        self.assertTrue(failure.residue)
+        self.cleanup.assert_called_once()
+        self.assert_disposed(0)
+        self.launch.assert_not_called()
+
+    def test_interrupt_after_successful_native_stop_still_cleans_up(self):
+        self.collect.side_effect = KeyboardInterrupt()
+        with self.assertRaises(runner.QualificationFailure) as ctx:
+            self._supervisor().run()
+        self.assertEqual(ctx.exception.stage, "throughStopCollection")
+        self.assertEqual(ctx.exception.evidence["nativeExitCode"], 0)
+        self.assertTrue(ctx.exception.evidence["containerRemovalConfirmed"])
+        self.assertTrue(ctx.exception.evidence["stagingCleanupConfirmed"])
+        self.cleanup.assert_called_once()
+        self.assert_disposed(0)
         self.launch.assert_not_called()
 
     def test_collection_cannot_reset_absolute_post_stop_cleanup(self):
@@ -528,6 +651,48 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(ctx.exception.residue)
         self.assert_disposed(0)
         self.assert_disposed(1)
+
+
+class EngineFramingTests(unittest.TestCase):
+    def _get(self, reply, limit=runner._FRAME_BYTES):
+        local, peer = socket.socketpair()
+        with local, peer:
+            peer.sendall(reply)
+            peer.shutdown(socket.SHUT_WR)
+            local.setblocking(False)
+            engine = runner.Engine("/fixture-daemon", "v1.47")
+            with patch.object(engine, "_connect", return_value=local):
+                return engine.get_archive("6" * 64, runner._FRAME, time.monotonic() + 2, limit)
+
+    def test_complete_chunked_and_content_length_responses_bind_tar(self):
+        payload = b"invented\n"
+        archive = _tar("private.json", payload)
+        chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        chunk = f"{len(archive):x}".encode("ascii") + b"\r\n" + archive
+        fixed = f"HTTP/1.1 200 OK\r\nContent-Length: {len(archive)}\r\n\r\n".encode("ascii")
+        self.assertEqual(self._get(chunked + chunk + b"\r\n0\r\n\r\n"), payload)
+        self.assertEqual(self._get(fixed + archive), payload)
+
+    def test_complete_tar_cannot_mask_malformed_http_chunk_framing(self):
+        archive = _tar("private.json", b"invented\n")
+        header = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        chunk = f"{len(archive):x}".encode("ascii") + b"\r\n" + archive
+        for tail in (b"\r\n", b"\r\n0\r\n", b"\r\n0\r\n\r", b"XX0\r\n\r\n",
+                     b"\r\n0\r\n\r\nextra", b"\r\n0\r\nTruncated: yes"):
+            with self.subTest(tail=tail), patch.object(runner, "_archive_payload") as binder:
+                with self.assertRaises(ValueError):
+                    self._get(header + chunk + tail)
+                binder.assert_not_called()
+
+    def test_premature_eof_and_wire_overhead_fail_before_tar_binding(self):
+        archive = _tar("private.json", b"invented\n")
+        fixed = f"HTTP/1.1 200 OK\r\nContent-Length: {len(archive) + 1}\r\n\r\n".encode("ascii")
+        chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        padded_chunks = b"".join(b"000000000001\r\n" + bytes([byte]) + b"\r\n" for byte in archive)
+        for response in (fixed + archive, chunked + padded_chunks + b"0\r\n\r\n"):
+            with patch.object(runner, "_archive_payload") as binder, self.assertRaises(ValueError):
+                self._get(response, limit=48)
+            binder.assert_not_called()
 
 
 class CancellableIOTests(unittest.TestCase):
@@ -591,16 +756,38 @@ class CancellableIOTests(unittest.TestCase):
                     child.wait(timeout=1)
         self.assertFalse(worker.is_alive())
         self.assertIsNotNone(child.returncode)
-        self.assertEqual(observed, [{"cancel": True}])
+        self.assertEqual(len(observed), 1)
+        self.assertIs(observed[0]["cancel"], True)
+        self.assertGreater(observed[0]["completeBy"], 0)
         self.assertEqual((request.fileno(), cancel.fileno()), (-1, -1))
 
-    def test_stalled_host_operation_without_proof_fails_closed(self):
+    def test_missing_cancellation_receipt_wipes_owned_bytes_before_waiting_for_proof(self):
         request, service = socket.socketpair()
         cancel, control = socket.socketpair()
+        deadline = time.monotonic() + 0.8
+        private = runner._PrivatePairs(deadline)
+        raw = bytearray(b"invented private bytes")
+        private.take(raw)
+        observed = []
+
+        def read_cancellation():
+            control.settimeout(2)
+            size = int.from_bytes(control.recv(4, socket.MSG_WAITALL), "big")
+            observed.append((json.loads(control.recv(size, socket.MSG_WAITALL)), not any(raw)))
+            # Keep the cancellation channel open without sending a receipt.
+
+        peer = threading.Thread(target=read_cancellation)
         with service, control:
+            peer.start()
             handle = runner.HostOperation(request, cancel)
-            with self.assertRaises(runner._UnconfirmedCancellation):
-                handle.run("collect", {}, time.monotonic() + 0.15, 0.07)
+            try:
+                with self.assertRaises(runner._UnconfirmedCancellation):
+                    handle.run("collect", {}, deadline, 0.4, invalidate=private.discard)
+            finally:
+                peer.join(2)
+                private.discard()
+        self.assertFalse(peer.is_alive())
+        self.assertEqual(observed, [({"cancel": True, "completeBy": deadline}, True)])
         self.assertEqual((request.fileno(), cancel.fileno()), (-1, -1))
 
     @unittest.skipUnless(sys.platform == "linux", "anonymous comparator pipe qualification requires Linux")
@@ -610,11 +797,18 @@ class CancellableIOTests(unittest.TestCase):
         try:
             pipes = runner.ComparatorPipes(writer, result)
             pair = tuple(map(bytearray, _pair(_ledger(), 0)))
+            # Fill the nonblocking pipe before exchange. With no reader
+            # consuming data, it cannot reach input EOF or any output read.
+            with self.assertRaises(BlockingIOError):
+                while True:
+                    os.write(writer, b"x" * 4096)
             deadline = time.monotonic() + 0.08
             try:
-                with self.assertRaises(TimeoutError):
+                with patch.object(runner.os, "read", side_effect=AssertionError("output read before write timeout")), \
+                        self.assertRaises(TimeoutError):
                     pipes.exchange(b"{}\n", [pair], deadline)
                 self.assertGreaterEqual(time.monotonic(), deadline)
+                self.assertEqual(pipes.input_fd, writer)
             finally:
                 pipes.close()
                 for raw in pair:

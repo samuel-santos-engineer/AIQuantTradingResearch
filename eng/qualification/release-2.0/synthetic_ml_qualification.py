@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Context, Decimal, ROUND_HALF_EVEN
 import hashlib
-import http.client
 from importlib import machinery, util
 import json
 import math
@@ -131,12 +130,18 @@ def _reject_number(_):
     raise ValueError("unexpected JSON number")
 
 
-def _decode(raw, limit, string_limit, integer_digits=6):
+def _no_checkpoint():
+    pass
+
+
+def _decode(raw, limit, string_limit, integer_digits=6, *, checkpoint=_no_checkpoint):
     """Bound token sizes and nesting before constructing any JSON objects."""
     _require(0 < len(raw) <= limit and raw[-1] == 10 and raw.isascii(), "invalid JSON bytes")
     depth = length = digits = 0
     in_string = escaped = False
-    for byte in raw:
+    for offset, byte in enumerate(raw):
+        if offset % 512 == 0:
+            checkpoint()
         if in_string:
             if byte == 34 and not escaped:
                 in_string = False
@@ -158,9 +163,12 @@ def _decode(raw, limit, string_limit, integer_digits=6):
         else:
             digits = 0
     _require(depth == 0 and not in_string, "incomplete JSON")
+    checkpoint()
     obj = json.loads(raw.decode("ascii"), object_pairs_hook=_unique_object,
                      parse_constant=_reject_number, parse_float=_reject_number)
+    checkpoint()
     _require(_canonical(obj) == raw, "noncanonical JSON")
+    checkpoint()
     return obj
 
 
@@ -271,15 +279,17 @@ def _rounded(number):
     return "0.000000" if value.is_zero() else format(value, "f")
 
 
-def _split_binding(frame, report, name):
+def _split_binding(frame, report, name, checkpoint):
     start, end, size = _WINDOWS[name]
     _keys(frame, ("times", "labels"))
     times, labels = frame["times"], frame["labels"]
     _bits(labels, size)
     _require(type(times) is list and len(times) == size, "unexpected split size")
     first = datetime.strptime(start, _STAMP).replace(tzinfo=timezone.utc)
-    _require(all(value == (first + timedelta(hours=index)).strftime(_STAMP)
-                 for index, value in enumerate(times)), "split identity mismatch")
+    for index, value in enumerate(times):
+        if index % 64 == 0:
+            checkpoint()
+        _require(value == (first + timedelta(hours=index)).strftime(_STAMP), "split identity mismatch")
     negative, positive = labels.count("0"), labels.count("1")
     _require(name != "train" or bool(negative and positive), "one-class training split")
     _matches(report, {
@@ -289,12 +299,14 @@ def _split_binding(frame, report, name):
     return labels, negative, positive
 
 
-def _result_binding(frame, report, labels, negative, positive):
+def _result_binding(frame, report, labels, negative, positive, checkpoint):
     _keys(frame, ("predictions", *_COUNTS, *_METRICS, _REASON))
     predictions = frame["predictions"]
     _bits(predictions, len(labels))
     counts = [0, 0, 0, 0]
-    for actual, prediction in zip(labels, predictions, strict=True):
+    for index, (actual, prediction) in enumerate(zip(labels, predictions, strict=True)):
+        if index % 64 == 0:
+            checkpoint()
         counts[2 * (actual == "1") + (prediction == "1")] += 1
     tn, _, _, tp = counts
     balanced = (tn / negative + tp / positive) / 2 if negative and positive else None
@@ -317,9 +329,9 @@ def _result_binding(frame, report, labels, negative, positive):
     return metrics
 
 
-def _validate_pair(frame_bytes, report_bytes, identity, slot):
-    frame = _decode(frame_bytes, _FRAME_BYTES, _WINDOWS["train"][2])
-    report = _decode(report_bytes, _REPORT_BYTES, len(_REPORT_RUNTIME["pythonBaseDigest"]))
+def _validate_pair(frame_bytes, report_bytes, identity, slot, *, checkpoint=_no_checkpoint):
+    frame = _decode(frame_bytes, _FRAME_BYTES, _WINDOWS["train"][2], checkpoint=checkpoint)
+    report = _decode(report_bytes, _REPORT_BYTES, len(_REPORT_RUNTIME["pythonBaseDigest"]), checkpoint=checkpoint)
     expected = _frame_identity(identity.commit, identity.runner_blob, slot.number, slot.nonce, report_bytes)
     _keys(frame, (*expected, "splits", "results"))
     _matches({key: frame[key] for key in expected}, expected)
@@ -335,25 +347,28 @@ def _validate_pair(frame_bytes, report_bytes, identity, slot):
         _keys(obj["results"], _SLICES)
     metrics = {}
     for name in _WINDOWS:
-        support = _split_binding(frame["splits"][name], report["splits"][name], name)
+        checkpoint()
+        support = _split_binding(frame["splits"][name], report["splits"][name], name, checkpoint)
         if name in _SLICES:
             _keys(frame["results"][name], _METHODS)
             _keys(report["results"][name], _METHODS)
             for method in _METHODS:
                 metrics[name, method] = _result_binding(
-                    frame["results"][name][method], report["results"][name][method], *support,
+                    frame["results"][name][method], report["results"][name][method], *support, checkpoint,
                 )
+    checkpoint()
     return frame, metrics
 
 
-def compare_admitted(ledger, first, second):
+def compare_admitted(ledger, first, second, *, checkpoint=_no_checkpoint):
     """Revalidate the original byte pairs supplied by the trusted supervisor."""
-    first_frame, first_scores = _validate_pair(*first, ledger.identity, ledger.slots[0])
-    second_frame, second_scores = _validate_pair(*second, ledger.identity, ledger.slots[1])
+    first_frame, first_scores = _validate_pair(*first, ledger.identity, ledger.slots[0], checkpoint=checkpoint)
+    second_frame, second_scores = _validate_pair(*second, ledger.identity, ledger.slots[1], checkpoint=checkpoint)
     ordered_match = first_frame["splits"] == second_frame["splits"]
     maximum = 0.0
     defined = 0
     for name, method in first_scores:
+        checkpoint()
         left = first_frame["results"][name][method]
         right = second_frame["results"][name][method]
         ordered_match &= all(left[key] == right[key] for key in ("predictions", *_COUNTS, _REASON))
@@ -728,14 +743,14 @@ def _close_socket(sock):
 
 
 class _EngineStream:
-    """Expose deadline-bound socket reads to the standard HTTP parser."""
+    """A deadline-bound reader that counts the raw HTTP wire, including framing."""
 
-    def __init__(self, sock, deadline):
+    def __init__(self, sock, deadline, limit):
         self.sock = sock
         self.deadline = deadline
-        self.header_bytes = 16_384
+        self.remaining = limit
 
-    def makefile(self, *args, **kwargs):
+    def reader(self):
         import io
 
         stream = self
@@ -745,22 +760,86 @@ class _EngineStream:
                 return True
 
             def readinto(self, buffer):
-                if stream.header_bytes is not None:
-                    _require(stream.header_bytes > 0, "Engine headers exceed bound")
                 with memoryview(buffer) as view:
-                    target = view if stream.header_bytes is None else view[:stream.header_bytes]
                     while True:
                         _wait_io(stream.sock, stream.deadline)
                         try:
-                            count = stream.sock.recv_into(target)
+                            count = stream.sock.recv_into(view[:stream.remaining + 1])
                             break
                         except BlockingIOError:
                             continue
-                if stream.header_bytes is not None:
-                    stream.header_bytes -= count
+                stream.remaining -= count
+                _require(stream.remaining >= 0, "Engine response exceeds wire bound")
                 return count
 
         return io.BufferedReader(Reader(), buffer_size=8192)
+
+
+def _http_line(stream, limit):
+    line = stream.readline(limit + 1)
+    _require(len(line) <= limit and line.endswith(b"\r\n"), "incomplete or malformed Engine line")
+    return line[:-2]
+
+
+def _http_read_exact(stream, size):
+    raw = stream.read(size)
+    _require(len(raw) == size, "premature EOF in Engine response")
+    return raw
+
+
+def _http_response(stream, raw, limit):
+    """Accept complete, explicitly framed Engine replies on a close connection."""
+    header_budget = 16_384
+    status_line = _http_line(stream, header_budget)
+    status = re.fullmatch(rb"HTTP/1\.[01] ([2-5][0-9]{2}) [\x20-\x7e]*", status_line)
+    _require(status is not None, "malformed Engine status line")
+    status = int(status[1])
+    header_budget -= len(status_line) + 2
+    fields = {}
+    while True:
+        line = _http_line(stream, header_budget)
+        header_budget -= len(line) + 2
+        if not line:
+            break
+        name, sep, value = line.partition(b":")
+        _require(sep and re.fullmatch(rb"[!#$%&'*+\-.^_" + b"\x60" + rb"|~0-9A-Za-z]+", name)
+                 and re.fullmatch(rb"[\x09\x20-\x7e\x80-\xff]*", value), "invalid Engine header")
+        fields.setdefault(name.lower(), []).append(value.strip(b" \t"))
+
+    lengths = fields.get(b"content-length", [])
+    encodings = fields.get(b"transfer-encoding", [])
+    _require(fields.get(b"content-encoding", [b"identity"]) == [b"identity"]
+             and len(lengths) <= 1 and (not encodings or encodings == [b"chunked"] and not lengths),
+             "unexpected Engine response framing")
+
+    def body(size):
+        _require(size <= limit - len(raw), "Engine body exceeds bound")
+        while size:
+            count = min(size, 8192)
+            raw.extend(_http_read_exact(stream, count))
+            size -= count
+
+    if status == 204:
+        _require(not lengths and not encodings, "unexpected framing on empty Engine response")
+    elif lengths:
+        _require(re.fullmatch(rb"[0-9]{1,9}", lengths[0]), "invalid Engine content length")
+        body(int(lengths[0]))
+    elif encodings:
+        while True:
+            # Engine archive transfer uses bare chunk sizes and no trailers.
+            # Reject unsupported extensions/trailers instead of ignoring them.
+            size_text = _http_line(stream, 18)
+            _require(re.fullmatch(rb"[0-9a-fA-F]{1,16}", size_text), "invalid Engine chunk size")
+            size = int(size_text, 16)
+            if size == 0:
+                _require(_http_line(stream, 2) == b"", "missing Engine terminal framing")
+                break
+            body(size)
+            _require(_http_read_exact(stream, 2) == b"\r\n", "invalid Engine chunk terminator")
+    else:
+        raise ValueError("missing explicit Engine response framing")
+    _require(stream.read(1) == b"", "trailing data after Engine response")
+    return status
 
 
 class Engine:
@@ -808,28 +887,10 @@ class Engine:
             _write_all(sock, ("\r\n".join(headers) + "\r\n\r\n").encode("ascii"), deadline, sock.send)
             if body is not None:
                 _write_all(sock, body, deadline, sock.send)
-            stream = _EngineStream(sock, deadline)
-            with http.client.HTTPResponse(stream, method=method) as response:
-                response.begin()
-                stream.header_bytes = None
-                lengths = response.headers.get_all("Content-Length", [])
-                encodings = response.headers.get_all("Transfer-Encoding", [])
-                _require(response.getheader("Content-Encoding", "identity") == "identity"
-                         and len(lengths) <= 1 and (not encodings or encodings == ["chunked"] and not lengths),
-                         "unexpected Engine response framing")
-                if lengths:
-                    _require(re.fullmatch(r"[0-9]{1,9}", lengths[0]) and int(lengths[0]) <= limit,
-                             "Engine body exceeds wire limit")
-                while True:
-                    _remaining(deadline)
-                    chunk = response.read(min(8192, limit + 1 - len(raw)))
-                    if not chunk:
-                        break
-                    raw.extend(chunk)
-                    _require(len(raw) <= limit, "Engine body exceeds wire limit")
-                _require(not lengths or len(raw) == int(lengths[0]), "incomplete Engine body")
-                _remaining(deadline)
-                return response.status, raw
+            with _EngineStream(sock, deadline, limit).reader() as stream:
+                status = _http_response(stream, raw, limit)
+            _remaining(deadline)
+            return status, raw
         except BaseException:
             _wipe(raw)
             raise
@@ -917,26 +978,32 @@ def _native_exit(engine, container, deadline):
     return state
 
 
-def _transfer(engine, identity, slot, deadline):
+def _transfer(engine, identity, slot, deadline, private):
     container = slot.container_id
-    while True:
-        frame = engine.get_archive(container, _FRAME, deadline, _FRAME_BYTES, pending=True)
-        if frame is not None:
-            break
-        _require(_running(_container_state(engine, container, deadline)), "container stopped before readiness")
-        time.sleep(min(_POLL_SECONDS, _remaining(deadline)))
 
-    report = None
-    try:
-        report = engine.get_archive(container, _REPORT, deadline, _REPORT_BYTES)
-        _validate_pair(frame, report, identity, slot)
-        engine.put_marker(container, _ack_bytes(slot.nonce, _sha(frame), _sha(report)), deadline)
+    def checkpoint():
+        private.limit(deadline)
         _remaining(deadline)
+
+    try:
+        while True:
+            frame = engine.get_archive(container, _FRAME, deadline, _FRAME_BYTES, pending=True)
+            if frame is not None:
+                private.take(frame)
+                break
+            _require(_running(_container_state(engine, container, deadline)), "container stopped before readiness")
+            time.sleep(min(_POLL_SECONDS, _remaining(deadline)))
+
+        report = engine.get_archive(container, _REPORT, deadline, _REPORT_BYTES)
+        private.take(report)
+        _validate_pair(frame, report, identity, slot, checkpoint=checkpoint)
+        marker = _ack_bytes(slot.nonce, _sha(frame), _sha(report))
+        checkpoint()
+        engine.put_marker(container, marker, deadline)
+        checkpoint()
         return frame, report
     except BaseException:
-        _wipe(frame)
-        if report is not None:
-            _wipe(report)
+        private.discard()
         raise
 
 
@@ -982,12 +1049,17 @@ class Preflight:
     fixed_isolation_verified: bool
     monitoring_ready: bool
     selected_daemon_transport_verified: bool
+    watchdog: dict
 
-    def validate(self, identity, slot):
+    def validate(self, identity, slot, deadlines):
         _require(self.identity == identity and self.container_id == slot.container_id
                  and self.fixed_isolation_verified is True and self.monitoring_ready is True
                  and self.selected_daemon_transport_verified is True,
                  "missing isolation, monitoring or selected-daemon transport proof")
+        _matches(self.watchdog, {
+            **deadlines, "armed": True, "independent": True,
+            "exclusiveSupervisor": True, "hardRetentionEnforced": True,
+        })
         observed = (self.cpu_count, self.memory_bytes, self.swap_bytes, self.cumulative_cpu_seconds)
         _require(all(type(value) is int for value in observed)
                  and observed == (1, _MEMORY_BYTES, 0, _CPU_SECONDS), "effective resource limits differ")
@@ -1007,6 +1079,9 @@ class Observation:
     container_peak_bytes: int
     host_transfer_peak_bytes: int
     daemon_transfer_peak_bytes: int
+    watchdog_fired: bool
+    watchdog_quiescent: bool
+    transport_disposed: bool
 
     def sanitized(self):
         return {
@@ -1017,7 +1092,9 @@ class Observation:
 
     def validate(self, slot, limits):
         _require(self.container_id == slot.container_id and self.covered_through_stop is True
-                 and self.single_threaded_pools is True, "incomplete resource observations")
+                 and self.single_threaded_pools is True and self.watchdog_fired is False
+                 and self.watchdog_quiescent is True and self.transport_disposed is True,
+                 "incomplete shutdown, resource or disposal observations")
         _require(all(type(value) in (int, float) and 0 < value <= _CPU_SECONDS for value in (
             self.process_cpu_seconds, self.container_cpu_seconds,
         )), "CPU observation outside bounds")
@@ -1071,10 +1148,14 @@ class HostOperation:
     """One pre-opened request and independent cancellation channel.
 
     The selected-host adapter must bind both channels to a single operation.
-    Its adapter may report quiescence only after joining or terminating every
-    task of that operation, including children and partial launches. The
-    separate cancel channel fences the operation even if its request has not
-    been fully received. Setup of these capabilities requires separate scope.
+    Work and cancellation use absolute deadlines on the shared host clock.
+    The adapter must enforce them even when neither channel delivers a reply.
+    Quiescence covers tasks created by the operation, including partial
+    launches. Armed watchdogs are owned by the registered slot through
+    collect/discard, and a successful comparator launch transfers its
+    deadline-bound child to join/abort. Quiescence covers the remaining work
+    of each command. Cancellation fences late requests as well as fully
+    received ones.
     Only bounded control facts cross the channels.
     """
 
@@ -1099,7 +1180,7 @@ class HostOperation:
             if cancel is not None:
                 _close_socket(cancel)
 
-    def run(self, command, arguments, deadline, cancel_seconds):
+    def run(self, command, arguments, deadline, cancel_seconds, *, invalidate=None):
         work_end = deadline - cancel_seconds
         try:
             _remaining(work_end)
@@ -1109,21 +1190,26 @@ class HostOperation:
         try:
             try:
                 response = _host_message(
-                    self._request, {"operation": command, "arguments": arguments}, work_end,
+                    self._request, {"operation": command, "arguments": arguments,
+                                    "workBy": work_end, "completeBy": deadline}, work_end,
                 )
                 _keys(response, ("ok", "quiescent", "disposed", "result"))
                 _require(response["quiescent"] is True and response["disposed"] is True
                          and type(response["ok"]) is bool, "host operation completion unverified")
                 _remaining(work_end)
             except BaseException:
-                _close_socket(self._request)
-                self._request = None
+                if invalidate is not None:
+                    invalidate()
+                request, self._request = self._request, None
                 try:
-                    proof = _host_message(self._cancel, {"cancel": True}, deadline)
-                    _matches(proof, {"quiescent": True, "disposed": True})
-                    _remaining(deadline)
-                except BaseException:
-                    raise _UnconfirmedCancellation("host cancellation or disposal unverified") from None
+                    _close_socket(request)
+                finally:
+                    try:
+                        proof = _host_message(self._cancel, {"cancel": True, "completeBy": deadline}, deadline)
+                        _matches(proof, {"quiescent": True, "disposed": True})
+                        _remaining(deadline)
+                    except BaseException:
+                        raise _UnconfirmedCancellation("host cancellation or disposal unverified") from None
                 raise
             _require(response["ok"], "host operation rejected")
             return response["result"]
@@ -1136,8 +1222,15 @@ class HostOperations:
 
     Slot zero identifies the shared comparator. The adapter supplies
     preflight, collect, cleanup, and ownership-aware discard for each slot.
+    Preflight must arm an independent native-stop watchdog for the registered
+    container and enforce the hard expiry of the task's private supervisor,
+    daemon transfer and comparator holders. These protections must continue
+    if the supervisor stalls or loses control traffic. Collect confirms
+    watchdog quiescence and disposal at native stop.
     Comparator capabilities are launch, join and abort. Launch must attest
-    isolation and bind the supplied pipes to one specific native process.
+    isolation, bind the pipes and transfer the live child to join/abort under
+    an independently enforced absolute expiry. No successful launch may
+    leave an untracked child or extend that expiry.
     Join reports native exit, reaping, closed pipes and verified disposal.
     Abort fences launch, closes remaining endpoints, terminates and reaps
     the same process or proves that it never started. A failed preflight
@@ -1157,9 +1250,9 @@ class HostOperations:
         _require(all(fd >= 0 for fd in endpoints) and len(set(endpoints)) == len(endpoints),
                  "host operation channels are not exclusive")
 
-    def run(self, slot, command, arguments, deadline, reserve):
+    def run(self, slot, command, arguments, deadline, reserve, *, invalidate=None):
         operation = self._operations.pop((slot, command))
-        return operation.run(command, arguments, deadline, reserve)
+        return operation.run(command, arguments, deadline, reserve, invalidate=invalidate)
 
     def close(self):
         failed = False
@@ -1177,6 +1270,7 @@ class _PrivatePairs:
     def __init__(self, deadline):
         self.deadline = deadline
         self.pairs = []
+        self.buffers = []
         self.discarded = False
 
     def limit(self, deadline):
@@ -1188,15 +1282,26 @@ class _PrivatePairs:
             raise TimeoutError("private evidence retention expired")
         return limit
 
+    def take(self, raw):
+        _require(type(raw) is bytearray, "private payload needs mutable owned storage")
+        if self.discarded or len(self.buffers) == 4 or any(raw is owned for owned in self.buffers):
+            _wipe(raw)
+            raise ValueError("private payload ownership rejected")
+        self.buffers.append(raw)
+        self.limit(self.deadline)
+
     def add(self, pair):
+        _require(not self.discarded and len(self.pairs) < 2
+                 and all(any(raw is held for held in self.buffers) for raw in pair),
+                 "private pair ownership unverified")
         self.pairs.append(pair)
         self.limit(self.deadline)
 
     def discard(self):
-        for pair in self.pairs:
-            for raw in pair:
-                _wipe(raw)
+        for raw in self.buffers:
+            _wipe(raw)
         self.pairs.clear()
+        self.buffers.clear()
         self.discarded = True
 
 
@@ -1204,7 +1309,7 @@ def _stop_container(engine, container, deadline, confirmation_seconds):
     # A stalled kill request cannot consume the time for native wait/inspect.
     try:
         engine.stop(container, deadline - confirmation_seconds)
-    except (OSError, ValueError, http.client.HTTPException):
+    except (OSError, ValueError, KeyboardInterrupt):
         pass
     return _native_exit(engine, container, deadline)
 
@@ -1214,20 +1319,21 @@ def _from_receipt(kind, raw):
     return kind(**raw)
 
 
-def _preflight(slot, identity, host, deadline, reserve):
+def _preflight(slot, identity, host, deadline, reserve, private, watchdog):
     from dataclasses import asdict
 
     result = host.run(
-        slot.number, "preflight", {"slot": asdict(slot), "identity": asdict(identity)},
-        deadline, reserve,
+        slot.number, "preflight", {"slot": asdict(slot), "identity": asdict(identity), "watchdog": watchdog},
+        deadline, reserve, invalidate=private.discard,
     )
     _keys(result, Preflight.__dataclass_fields__)
     observed = Preflight(**{**result, "identity": _from_receipt(Identity, result["identity"])})
-    observed.validate(identity, slot)
+    observed.validate(identity, slot, watchdog)
 
 
-def _host_slot(host, slot, command, deadline, reserve):
-    return host.run(slot.number, command, {"container": slot.container_id}, deadline, reserve)
+def _host_slot(host, slot, command, deadline, reserve, *, invalidate=None):
+    return host.run(slot.number, command, {"container": slot.container_id}, deadline, reserve,
+                    invalidate=invalidate)
 
 
 def _recovery(failure, stage, error=None):
@@ -1239,6 +1345,8 @@ def _recovery(failure, stage, error=None):
         outcome = "unconfirmed"
     elif isinstance(error, TimeoutError):
         outcome = "expired"
+    elif isinstance(error, KeyboardInterrupt):
+        outcome = "interrupted"
     else:
         outcome = "failed"
     failure.recovery[stage] = outcome
@@ -1254,12 +1362,19 @@ def _recovery(failure, stage, error=None):
 def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
     container = slot.container_id
     reserve = limits.cancel_seconds
-    preflight_end = time.monotonic() + limits.cleanup_seconds
+    start = time.monotonic()
+    wall_end = min(start + _WALL_SECONDS, private.deadline)
+    deadline = wall_end - limits.shutdown_seconds
+    watchdog = {
+        "supervisorPid": os.getpid(), "stopAt": deadline,
+        "killBy": wall_end - limits.confirm_stop_seconds, "confirmBy": wall_end,
+        "retentionBy": private.deadline,
+    }
     try:
-        _preflight(slot, ledger.identity, host, private.limit(preflight_end), reserve)
-        start = time.monotonic()
-        wall_end = start + _WALL_SECONDS
-        deadline = private.limit(wall_end - limits.shutdown_seconds)
+        # The control service must arm its watchdog before Engine can start.
+        preflight_end = private.limit(min(start + limits.cleanup_seconds, deadline))
+        _preflight(slot, ledger.identity, host, preflight_end, reserve, private, watchdog)
+        _remaining(deadline)
     except (Exception, KeyboardInterrupt) as error:
         private.discard()
         failure = _recovery(QualificationFailure("preflight"), "preflight", error)
@@ -1267,7 +1382,7 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
         try:
             _require(_host_slot(host, slot, "discard", discard_end, reserve) is True,
                      "rejected preflight disposal not confirmed")
-        except Exception as recovery_error:
+        except (Exception, KeyboardInterrupt) as recovery_error:
             _recovery(failure, "rejectedPreflightDiscard", recovery_error)
         else:
             _recovery(failure, "rejectedPreflightDiscard")
@@ -1276,6 +1391,7 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
     state = stopped_at = None
     transfer_wall = None
     observation_summary = None
+    closure_confirmed = False
     removed = staging_clean = False
     watchdog_fired = False
     failure = None
@@ -1284,7 +1400,7 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
         engine.start(container, deadline)
         stage = "transfer"
         transfer_start = time.monotonic()
-        pair = _transfer(engine, ledger.identity, slot, min(deadline, transfer_start + limits.transfer_seconds))
+        pair = _transfer(engine, ledger.identity, slot, min(deadline, transfer_start + limits.transfer_seconds), private)
         private.add(pair)
         transfer_wall = time.monotonic() - transfer_start
 
@@ -1303,7 +1419,7 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
             try:
                 state = _stop_container(shutdown_engine, container, wall_end, limits.confirm_stop_seconds)
                 stopped_at = time.monotonic()
-            except Exception as stop_error:
+            except (Exception, KeyboardInterrupt) as stop_error:
                 _recovery(failure, "nativeStop", stop_error)
             else:
                 _recovery(failure, "nativeStop")
@@ -1321,26 +1437,30 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
         # Leave a share of the one post-stop window for removal and staging.
         collect_end = stopped_at + limits.cleanup_seconds / 2
         try:
-            measured = _host_slot(host, slot, "collect", cleanup_limit(collect_end), reserve)
+            measured = _host_slot(host, slot, "collect", cleanup_limit(collect_end), reserve,
+                                  invalidate=private.discard)
             observation = _from_receipt(Observation, measured)
             observation_summary = observation.sanitized()
+            watchdog_fired |= observation.watchdog_fired is True
+            closure_confirmed = observation.watchdog_quiescent is True and observation.transport_disposed is True
             observation.validate(slot, limits)
-        except Exception as error:
+        except (Exception, KeyboardInterrupt) as error:
             private.discard()
             failure = _recovery(failure, "throughStopCollection", error)
+            failure.residue |= not closure_confirmed
 
         try:
             shutdown_engine.remove(container, cleanup_limit(cleanup_end))
             removed = True
-        except Exception as error:
+        except (Exception, KeyboardInterrupt) as error:
             private.discard()
             failure = _recovery(failure, "containerRemoval", error)
 
         try:
-            _require(_host_slot(host, slot, "cleanup", cleanup_limit(cleanup_end), reserve) is True,
-                     "staging cleanup not confirmed")
+            _require(_host_slot(host, slot, "cleanup", cleanup_limit(cleanup_end), reserve,
+                                invalidate=private.discard) is True, "staging cleanup not confirmed")
             staging_clean = True
-        except Exception as error:
+        except (Exception, KeyboardInterrupt) as error:
             private.discard()
             failure = _recovery(failure, "stagingCleanup", error)
 
@@ -1352,6 +1472,7 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
         "nativeErrorPresent": None if state is None else state.get("Error") != "",
         "transferWallSeconds": transfer_wall, "throughStop": observation_summary,
         "containerRemovalConfirmed": removed, "stagingCleanupConfirmed": staging_clean,
+        "watchdogAndTransportClosureConfirmed": closure_confirmed,
     }
     if failure is not None:
         failure.evidence.update(evidence)
@@ -1452,19 +1573,24 @@ def _run_comparator(ledger, limits, host, pipes, private):
         deadline = private.limit(time.monotonic() + limits.comparison_seconds)
         work_end = deadline - 4 * reserve
         join_end = deadline - 2 * reserve
-        _remaining(work_end)
+        seconds = math.floor(_remaining(work_end - reserve) * 1_000_000) / 1_000_000
+        _require(seconds > 0, "insufficient comparator retention")
         launched = True
         started = host.run(0, "launch", {
-            "memoryBytes": limits.comparison_bytes, "wallSeconds": limits.comparison_seconds,
-        }, work_end, reserve)
-        _keys(started, ("token", "isolated", "privatePipesBound"))
-        _require(_hex(started["token"], 32) and started["isolated"] is True
-                 and started["privatePipesBound"] is True, "unverified comparator launch")
-        token = started["token"]
+            "memoryBytes": limits.comparison_bytes, "wallSeconds": seconds,
+            "expiresAt": join_end - reserve, "retentionBy": private.deadline,
+        }, work_end, reserve, invalidate=private.discard)
+        _keys(started, ("token", "isolated", "privatePipesBound", "ownershipTransferred", "expiresAt"))
+        token = started["token"] if _hex(started["token"], 32) else None
+        _require(token is not None, "invalid comparator ownership token")
+        _matches(started, {
+            "token": token, "isolated": True, "privatePipesBound": True,
+            "ownershipTransferred": True, "expiresAt": join_end - reserve,
+        })
         raw = pipes.exchange(_canonical(asdict(ledger)), private.pairs, work_end)
         pipes.close()
 
-        joined = host.run(0, "join", {"token": token}, join_end, reserve)
+        joined = host.run(0, "join", {"token": token}, join_end, reserve, invalidate=private.discard)
         _matches(joined, {"token": token, "exitCode": 0, "reaped": True,
                            "pipesClosed": True, "privateDisposed": True})
         result = _comparison_result(raw, limits)
@@ -1484,7 +1610,7 @@ def _run_comparator(ledger, limits, host, pipes, private):
                 disposed = host.run(0, "abort", {"token": token}, deadline, reserve)
                 _matches(disposed, {"fenced": True, "reapedOrAbsent": True,
                                     "pipesClosed": True, "privateDisposed": True})
-            except Exception as abort_error:
+            except (Exception, KeyboardInterrupt) as abort_error:
                 _recovery(failure, "comparatorDisposal", abort_error)
             else:
                 _recovery(failure, "comparatorDisposal")
@@ -1588,7 +1714,14 @@ def _run_compare(args, start):
     budget, wall = int(args.memory_bytes), float(args.wall_seconds)
     _require(budget > 0 and wall > 0, "invalid comparator limits")
     resource.setrlimit(resource.RLIMIT_AS, (budget, budget))
-    signal.setitimer(signal.ITIMER_REAL, _remaining(start + wall))
+    deadline = start + wall
+
+    def checkpoint():
+        _remaining(deadline)
+
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+    signal.setitimer(signal.ITIMER_REAL, _remaining(deadline))
     stream = sys.stdin.buffer
     document = _decode(_read_comparison_field(stream, 4096), 4096, 80)
     _keys(document, ("identity", "slots"))
@@ -1600,7 +1733,7 @@ def _run_compare(args, start):
     first = _read_comparison_field(stream, _FRAME_BYTES), _read_comparison_field(stream, _REPORT_BYTES)
     second = _read_comparison_field(stream, _FRAME_BYTES), _read_comparison_field(stream, _REPORT_BYTES)
     _require(not stream.read(1), "extra comparator input")
-    result = compare_admitted(ledger, first, second)
+    result = compare_admitted(ledger, first, second, checkpoint=checkpoint)
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     seconds = time.monotonic() - start
     _require(0 < peak <= budget and 0 < seconds <= wall, "comparator resources outside bounds")
