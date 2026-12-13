@@ -823,9 +823,9 @@ class EngineFramingTests(unittest.TestCase):
             deadline = time.monotonic() + 2
             private = runner._PrivatePairs(deadline)
             try:
-                with self.subTest(rejected_get=rejected_index), \\
-                        patch.object(engine, "_connect", side_effect=self._connect_with_replies(replies, peers)), \\
-                        patch.object(runner, "_archive_payload", wraps=runner._archive_payload) as binder, \\
+                with self.subTest(rejected_get=rejected_index), \
+                        patch.object(engine, "_connect", side_effect=self._connect_with_replies(replies, peers)), \
+                        patch.object(runner, "_archive_payload", wraps=runner._archive_payload) as binder, \
                         patch.object(engine, "put_marker") as acknowledgement:
                     if rejected_index is None:
                         result = runner._transfer(engine, ledger.identity, ledger.slots[0], deadline, private)
