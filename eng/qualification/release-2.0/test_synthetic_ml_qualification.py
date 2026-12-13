@@ -419,6 +419,7 @@ class SupervisorTests(unittest.TestCase):
             self._slot(container_id), exit_code=4,
         )
         other = self.ledger.slots[1]
+        self.collect.side_effect = None
         self.collect.return_value = asdict(runner.Observation(
             other.container_id, True, True, 1.0, 50_000_000, 1, 1.5, 60_000_000, 1_000_000, 1_000_000,
             False, True, True,
@@ -433,6 +434,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(failure.residue)
 
     def test_matching_closure_facts_survive_other_observation_rejection(self):
+        self.collect.side_effect = None
         self.collect.return_value = asdict(runner.Observation(
             self.ledger.slots[0].container_id, True, True, 1.0, 0, 1, 1.5, 60_000_000,
             1_000_000, 1_000_000, False, True, True,
@@ -445,6 +447,22 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(failure.evidence["hostWatchdogFired"])
         self.assertTrue(failure.evidence["watchdogAndTransportClosureConfirmed"])
         self.assertIsNotNone(failure.evidence["throughStop"])
+
+    def test_missing_host_watchdog_attestation_keeps_residue_visible(self):
+        self.collect.side_effect = None
+        measured = asdict(runner.Observation(
+            self.ledger.slots[0].container_id, True, True, 1.0, 50_000_000, 1, 1.5,
+            60_000_000, 1_000_000, 1_000_000, False, True, True,
+        ))
+        measured.pop("watchdog_fired")
+        self.collect.return_value = measured
+        with self.assertRaises(runner.QualificationFailure) as ctx:
+            self._supervisor().run()
+        failure = ctx.exception
+        self.assertEqual(failure.stage, "throughStopCollection")
+        self.assertIsNone(failure.evidence["hostWatchdogFired"])
+        self.assertFalse(failure.evidence["watchdogAndTransportClosureConfirmed"])
+        self.assertTrue(failure.residue)
 
     def test_local_timeout_is_distinct_from_host_watchdog_attestation(self):
         self.engine.get_archive.side_effect = TimeoutError()
@@ -702,7 +720,10 @@ class SupervisorTests(unittest.TestCase):
         )
         self.discard.side_effect = KeyboardInterrupt()
         self.pipes.close = Mock(side_effect=OSError())
-        self.host.close = Mock(side_effect=KeyboardInterrupt())
+        interrupted = Mock()
+        interrupted.close.side_effect = KeyboardInterrupt()
+        later = Mock()
+        self.host._operations = {"later": later, "interrupted": interrupted}
         with self.assertRaises(runner.QualificationFailure) as ctx:
             self._supervisor().run()
         failure = ctx.exception
@@ -713,7 +734,9 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(failure.recovery["hostControlClosure"], "interrupted")
         self.assertTrue(failure.residue)
         self.discard.assert_called_once()
-        self.host.close.assert_called_once()
+        interrupted.close.assert_called_once()
+        later.close.assert_called_once()
+        self.assertEqual(self.host._operations, {})
         self.pipes.close.assert_called_once()
 
 
@@ -727,6 +750,24 @@ class EngineFramingTests(unittest.TestCase):
             engine = runner.Engine("/fixture-daemon", "v1.47")
             with patch.object(engine, "_connect", return_value=local):
                 return engine.get_archive("6" * 64, runner._FRAME, time.monotonic() + 2, limit)
+
+    def _chunked_reply(self, version, name, payload):
+        archive = _tar(name, payload)
+        header = b"HTTP/" + version + b" 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        chunk = f"{len(archive):x}".encode("ascii") + b"\r\n" + archive + b"\r\n"
+        return header + chunk + b"0\r\n\r\n"
+
+    def _connect_with_replies(self, replies, peers):
+        pending = list(replies)
+
+        def connect(_deadline):
+            local, peer = socket.socketpair()
+            peer.sendall(pending.pop(0))
+            peer.shutdown(socket.SHUT_WR)
+            peers.append(peer)
+            return local
+
+        return connect
 
     def test_complete_chunked_and_content_length_responses_bind_tar(self):
         payload = b"invented\n"
@@ -748,10 +789,10 @@ class EngineFramingTests(unittest.TestCase):
                     self._get(header + chunk + tail)
                 binder.assert_not_called()
 
-    def test_http10_chunked_framing_stops_before_binding_and_ack(self):
+    def test_premature_chunked_eof_stops_before_binding_and_ack(self):
         ledger = _ledger()
         local, peer = socket.socketpair()
-        response = b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        response = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
         peer.sendall(response)
         peer.shutdown(socket.SHUT_WR)
         engine = runner.Engine("/fixture-daemon", "v1.47")
@@ -765,6 +806,43 @@ class EngineFramingTests(unittest.TestCase):
         binder.assert_not_called()
         acknowledgement.assert_not_called()
         private.discard()
+
+    def test_both_archive_gets_distinguish_http10_from_complete_http11_chunked(self):
+        ledger = _ledger()
+        frame, report = _pair(ledger, 0)
+        names_and_payloads = (("private.json", frame), ("ml-evaluation.json", report))
+        supported = [self._chunked_reply(b"1.1", name, payload) for name, payload in names_and_payloads]
+
+        for rejected_index in (None, 0, 1):
+            replies = list(supported)
+            if rejected_index is not None:
+                name, payload = names_and_payloads[rejected_index]
+                replies[rejected_index] = self._chunked_reply(b"1.0", name, payload)
+            peers = []
+            engine = runner.Engine("/fixture-daemon", "v1.47")
+            deadline = time.monotonic() + 2
+            private = runner._PrivatePairs(deadline)
+            try:
+                with self.subTest(rejected_get=rejected_index), \\
+                        patch.object(engine, "_connect", side_effect=self._connect_with_replies(replies, peers)), \\
+                        patch.object(runner, "_archive_payload", wraps=runner._archive_payload) as binder, \\
+                        patch.object(engine, "put_marker") as acknowledgement:
+                    if rejected_index is None:
+                        result = runner._transfer(engine, ledger.identity, ledger.slots[0], deadline, private)
+                        self.assertEqual(tuple(map(bytes, result)), (frame, report))
+                        self.assertEqual([call.args[1] for call in binder.call_args_list],
+                                         ["private.json", "ml-evaluation.json"])
+                        acknowledgement.assert_called_once()
+                    else:
+                        with self.assertRaises(ValueError):
+                            runner._transfer(engine, ledger.identity, ledger.slots[0], deadline, private)
+                        self.assertEqual([call.args[1] for call in binder.call_args_list],
+                                         [name for name, _ in names_and_payloads[:rejected_index]])
+                        acknowledgement.assert_not_called()
+            finally:
+                private.discard()
+                for peer in peers:
+                    peer.close()
 
     def test_premature_eof_and_wire_overhead_fail_before_tar_binding(self):
         archive = _tar("private.json", b"invented\n")

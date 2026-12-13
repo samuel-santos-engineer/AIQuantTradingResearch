@@ -1267,12 +1267,17 @@ class HostOperations:
 
     def close(self):
         failed = False
+        interrupted = False
         while self._operations:
             _, operation = self._operations.popitem()
             try:
                 operation.close()
             except OSError:
                 failed = True
+            except KeyboardInterrupt:
+                interrupted = True
+        if interrupted:
+            raise KeyboardInterrupt
         if failed:
             raise OSError("host control closure not confirmed")
 
