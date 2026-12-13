@@ -413,6 +413,49 @@ class SupervisorTests(unittest.TestCase):
         self.engine.start.assert_called_once()
         self.assert_disposed(0)
 
+    def test_wrong_container_closure_facts_cannot_clear_residue_or_be_reported(self):
+        self.engine.wait.return_value = {"StatusCode": 4, "Error": None}
+        self.engine.inspect.side_effect = lambda container_id, deadline: _inspect(
+            self._slot(container_id), exit_code=4,
+        )
+        other = self.ledger.slots[1]
+        self.collect.return_value = asdict(runner.Observation(
+            other.container_id, True, True, 1.0, 50_000_000, 1, 1.5, 60_000_000, 1_000_000, 1_000_000,
+            False, True, True,
+        ))
+        with self.assertRaises(runner.QualificationFailure) as ctx:
+            self._supervisor().run()
+        failure = ctx.exception
+        self.assertEqual(failure.stage, "native-exit")
+        self.assertIsNone(failure.evidence["throughStop"])
+        self.assertIsNone(failure.evidence["hostWatchdogFired"])
+        self.assertFalse(failure.evidence["watchdogAndTransportClosureConfirmed"])
+        self.assertTrue(failure.residue)
+
+    def test_matching_closure_facts_survive_other_observation_rejection(self):
+        self.collect.return_value = asdict(runner.Observation(
+            self.ledger.slots[0].container_id, True, True, 1.0, 0, 1, 1.5, 60_000_000,
+            1_000_000, 1_000_000, False, True, True,
+        ))
+        with self.assertRaises(runner.QualificationFailure) as ctx:
+            self._supervisor().run()
+        failure = ctx.exception
+        self.assertEqual(failure.stage, "throughStopCollection")
+        self.assertFalse(failure.residue)
+        self.assertFalse(failure.evidence["hostWatchdogFired"])
+        self.assertTrue(failure.evidence["watchdogAndTransportClosureConfirmed"])
+        self.assertIsNotNone(failure.evidence["throughStop"])
+
+    def test_local_timeout_is_distinct_from_host_watchdog_attestation(self):
+        self.engine.get_archive.side_effect = TimeoutError()
+        with self.assertRaises(runner.QualificationFailure) as ctx:
+            self._supervisor().run()
+        failure = ctx.exception
+        self.assertEqual(failure.stage, "watchdog")
+        self.assertTrue(failure.evidence["localTimeoutOccurred"])
+        self.assertFalse(failure.evidence["hostWatchdogFired"])
+        self.assertTrue(failure.evidence["watchdogAndTransportClosureConfirmed"])
+
     def test_simulated_oom_state_never_admits(self):
         self.engine.inspect.side_effect = lambda container_id, deadline: _inspect(
             self._slot(container_id), oom=True,
@@ -652,6 +695,27 @@ class SupervisorTests(unittest.TestCase):
         self.assert_disposed(0)
         self.assert_disposed(1)
 
+    def test_unused_slot_and_host_close_interruptions_preserve_primary(self):
+        self.engine.wait.return_value = {"StatusCode": 4, "Error": None}
+        self.engine.inspect.side_effect = lambda container_id, deadline: _inspect(
+            self._slot(container_id), exit_code=4,
+        )
+        self.discard.side_effect = KeyboardInterrupt()
+        self.pipes.close = Mock(side_effect=OSError())
+        self.host.close = Mock(side_effect=KeyboardInterrupt())
+        with self.assertRaises(runner.QualificationFailure) as ctx:
+            self._supervisor().run()
+        failure = ctx.exception
+        self.assertEqual(failure.stage, "native-exit")
+        self.assertEqual(failure.evidence["nativeExitCode"], 4)
+        self.assertEqual(failure.recovery["comparatorDisposal"], "failed")
+        self.assertEqual(failure.recovery["unusedSlotDiscard"], "interrupted")
+        self.assertEqual(failure.recovery["hostControlClosure"], "interrupted")
+        self.assertTrue(failure.residue)
+        self.discard.assert_called_once()
+        self.host.close.assert_called_once()
+        self.pipes.close.assert_called_once()
+
 
 class EngineFramingTests(unittest.TestCase):
     def _get(self, reply, limit=runner._FRAME_BYTES):
@@ -683,6 +747,24 @@ class EngineFramingTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self._get(header + chunk + tail)
                 binder.assert_not_called()
+
+    def test_http10_chunked_framing_stops_before_binding_and_ack(self):
+        ledger = _ledger()
+        local, peer = socket.socketpair()
+        response = b"HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        peer.sendall(response)
+        peer.shutdown(socket.SHUT_WR)
+        engine = runner.Engine("/fixture-daemon", "v1.47")
+        deadline = time.monotonic() + 2
+        private = runner._PrivatePairs(deadline)
+        with local, peer, patch.object(engine, "_connect", return_value=local), \
+                patch.object(runner, "_archive_payload") as binder, \
+                patch.object(engine, "put_marker") as acknowledgement, \
+                self.assertRaises(ValueError):
+            runner._transfer(engine, ledger.identity, ledger.slots[0], deadline, private)
+        binder.assert_not_called()
+        acknowledgement.assert_not_called()
+        private.discard()
 
     def test_premature_eof_and_wire_overhead_fail_before_tar_binding(self):
         archive = _tar("private.json", b"invented\n")

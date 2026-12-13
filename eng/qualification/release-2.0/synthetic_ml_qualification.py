@@ -791,9 +791,9 @@ def _http_response(stream, raw, limit):
     """Accept complete, explicitly framed Engine replies on a close connection."""
     header_budget = 16_384
     status_line = _http_line(stream, header_budget)
-    status = re.fullmatch(rb"HTTP/1\.[01] ([2-5][0-9]{2}) [\x20-\x7e]*", status_line)
+    status = re.fullmatch(rb"(HTTP/1\.[01]) ([2-5][0-9]{2}) [\x20-\x7e]*", status_line)
     _require(status is not None, "malformed Engine status line")
-    status = int(status[1])
+    version, status = status[1], int(status[2])
     header_budget -= len(status_line) + 2
     fields = {}
     while True:
@@ -811,6 +811,7 @@ def _http_response(stream, raw, limit):
     _require(fields.get(b"content-encoding", [b"identity"]) == [b"identity"]
              and len(lengths) <= 1 and (not encodings or encodings == [b"chunked"] and not lengths),
              "unexpected Engine response framing")
+    _require(not encodings or version == b"HTTP/1.1", "HTTP/1.0 cannot use transfer coding")
 
     def body(size):
         _require(size <= limit - len(raw), "Engine body exceeds bound")
@@ -1090,8 +1091,18 @@ class Observation:
                                          or type(value) in (int, float) and 0 <= value <= 2**64 - 1)
         }
 
+    def validate_identity(self, slot):
+        _require(type(self.container_id) is str and self.container_id == slot.container_id,
+                 "observation container identity mismatch")
+
+    def closure_facts(self):
+        _require(type(self.watchdog_fired) is bool and type(self.watchdog_quiescent) is bool
+                 and type(self.transport_disposed) is bool, "invalid shutdown attestation types")
+        return self.watchdog_fired, self.watchdog_quiescent and self.transport_disposed
+
     def validate(self, slot, limits):
-        _require(self.container_id == slot.container_id and self.covered_through_stop is True
+        self.validate_identity(slot)
+        _require(self.covered_through_stop is True
                  and self.single_threaded_pools is True and self.watchdog_fired is False
                  and self.watchdog_quiescent is True and self.transport_disposed is True,
                  "incomplete shutdown, resource or disposal observations")
@@ -1393,7 +1404,8 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
     observation_summary = None
     closure_confirmed = False
     removed = staging_clean = False
-    watchdog_fired = False
+    local_timeout_occurred = False
+    host_watchdog_fired = None
     failure = None
     stage = "start"
     try:
@@ -1413,8 +1425,8 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
                  and state["Error"] == "", "unsuccessful native exit")
     except (Exception, KeyboardInterrupt) as error:
         private.discard()
-        watchdog_fired = isinstance(error, TimeoutError) and stopped_at is None
-        failure = QualificationFailure("watchdog" if watchdog_fired else stage)
+        local_timeout_occurred = isinstance(error, TimeoutError) and stopped_at is None
+        failure = QualificationFailure("watchdog" if local_timeout_occurred else stage)
         if stopped_at is None:
             try:
                 state = _stop_container(shutdown_engine, container, wall_end, limits.confirm_stop_seconds)
@@ -1440,9 +1452,9 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
             measured = _host_slot(host, slot, "collect", cleanup_limit(collect_end), reserve,
                                   invalidate=private.discard)
             observation = _from_receipt(Observation, measured)
+            observation.validate_identity(slot)
+            host_watchdog_fired, closure_confirmed = observation.closure_facts()
             observation_summary = observation.sanitized()
-            watchdog_fired |= observation.watchdog_fired is True
-            closure_confirmed = observation.watchdog_quiescent is True and observation.transport_disposed is True
             observation.validate(slot, limits)
         except (Exception, KeyboardInterrupt) as error:
             private.discard()
@@ -1465,7 +1477,8 @@ def _admit_slot(ledger, slot, limits, engine, shutdown_engine, host, private):
             failure = _recovery(failure, "stagingCleanup", error)
 
     evidence = {
-        "slot": slot.number, "watchdogFired": watchdog_fired, "nativeStopConfirmed": stopped_at is not None,
+        "slot": slot.number, "localTimeoutOccurred": local_timeout_occurred,
+        "hostWatchdogFired": host_watchdog_fired, "nativeStopConfirmed": stopped_at is not None,
         "hostSecondsThroughStop": None if stopped_at is None else stopped_at - start,
         "nativeExitCode": None if state is None or not 0 <= state["ExitCode"] <= 255 else state["ExitCode"],
         "oomKilled": None if state is None else state["OOMKilled"] is True,
@@ -1663,21 +1676,21 @@ class Supervisor:
             private.discard()
             try:
                 self.comparator_pipes.close()
-            except OSError as error:
+            except (Exception, KeyboardInterrupt) as error:
                 primary = _recovery(primary, "comparatorDisposal", error)
             for slot in unattempted:
                 deadline = time.monotonic() + self.limits.cleanup_seconds
                 try:
                     result = _host_slot(self.host, slot, "discard", deadline, self.limits.cancel_seconds)
                     _require(result is True, "unused slot cleanup not confirmed")
-                except Exception as error:
+                except (Exception, KeyboardInterrupt) as error:
                     primary = _recovery(primary, "unusedSlotDiscard", error)
                 else:
                     if primary is not None:
                         _recovery(primary, "unusedSlotDiscard")
             try:
                 self.host.close()
-            except OSError as error:
+            except (Exception, KeyboardInterrupt) as error:
                 primary = _recovery(primary, "hostControlClosure", error)
         if primary is not None:
             if observations:
