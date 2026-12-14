@@ -51,6 +51,9 @@ _COMMENT_URL = re.compile(
 )
 _UTC = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 
+MAX_COMMENT_UTF8_BYTES = 65_536
+MAX_GRANT_JSON_BYTES = 16_384
+
 
 def _instant(value: Any) -> datetime:
     if type(value) is not str or not _UTC.fullmatch(value):
@@ -103,10 +106,16 @@ def canonical_grant_bytes(value: Any) -> bytes:
 def _extract_one_grant(body: Any) -> dict[str, Any]:
     if type(body) is not str:
         raise VerificationError("missing authenticated comment body")
+    try:
+        comment_size = len(body.encode("utf-8", errors="strict"))
+    except UnicodeError as exc:
+        raise VerificationError("non-UTF-8 grant comment") from exc
+    if comment_size > MAX_COMMENT_UTF8_BYTES:
+        raise VerificationError("owner comment exceeds static input limit")
     blocks = re.findall(r"```json\s*\n(.*?)\n```", body, flags=re.DOTALL)
     if len(blocks) != 1 or len(re.findall(r"```", body)) != 2:
         raise VerificationError("expected exactly one owner-grant-v1 JSON fence")
-    grant = strict_json(blocks[0])
+    grant = strict_json(blocks[0], max_bytes=MAX_GRANT_JSON_BYTES, max_depth=8)
     if type(grant) is not dict or set(grant) != set(_FIELDS):
         raise VerificationError("wrong owner-grant-v1 fields")
     return grant
@@ -124,8 +133,11 @@ def verify_grant(
 
     authenticated_comment must originate from an independently authenticated
     GitHub API retrieval, not from task input or a supplied comment URL.
-    Caller is responsible for separately verified identity, freshness and
-    transport of the snapshot and for reread at any privileged boundary.
+    Caller is responsible for independently verified transport, owner identity,
+    current revision, fresh authenticated GitHub snapshot and authoritative
+    registry pin. This function only compares caller-supplied metadata; a
+    successful return is PROVISIONAL, not independent proof of provenance.
+    The source never rereads current GitHub state or checks revocation.
     """
     if not all((
         type(task) is dict,
