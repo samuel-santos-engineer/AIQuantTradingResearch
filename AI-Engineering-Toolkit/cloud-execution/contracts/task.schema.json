@@ -1,0 +1,381 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.aiqr.invalid/phase6/task/1.0",
+  "title": "AIQR Phase 6 proposed non-Codex task contract",
+  "description": "Design-only offline/no-inference v1 contract; schema validation never grants execution. Identifier is non-resolving; pin exact repository SHA and schema digest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "identity",
+    "source",
+    "execution",
+    "agent",
+    "security",
+    "evidence",
+    "failure_policy",
+    "authorization"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "issue_number",
+        "authorization_ref"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$"
+        },
+        "issue_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "authorization_ref": {
+          "type": "string",
+          "pattern": "^https://github[.]com/samuel-santos-engineer/AIQuantTradingResearch/issues/[0-9]+#issuecomment-[0-9]+$",
+          "description": "Locator only. Authenticated owner grant, digest, expiry and revocation must be verified independently."
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "commit_sha"
+      ],
+      "properties": {
+        "repository": {
+          "const": "samuel-santos-engineer/AIQuantTradingResearch"
+        },
+        "commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "environment",
+        "timeout_minutes",
+        "cost_ceiling_cents"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "read-only",
+            "synthetic-patch"
+          ]
+        },
+        "environment": {
+          "const": "github-actions"
+        },
+        "timeout_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "cost_ceiling_cents": {
+          "const": 0,
+          "description": "Zero requested ceiling only; before any dispatch verify owner-approved billing/quota and externally enforced no-charge control, else BLOCKED."
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "implementation",
+        "codex_allowed",
+        "model_provider",
+        "model_id"
+      ],
+      "properties": {
+        "implementation": {
+          "const": "none"
+        },
+        "codex_allowed": {
+          "const": false
+        },
+        "model_provider": {
+          "const": "none"
+        },
+        "model_id": {
+          "const": "none"
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "github_write",
+        "production_access",
+        "allowed_paths",
+        "allowed_commands",
+        "credentials",
+        "network",
+        "command_registry_version"
+      ],
+      "properties": {
+        "github_write": {
+          "const": false
+        },
+        "production_access": {
+          "const": false
+        },
+        "allowed_paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "(^|/)([.]{1,2}|[.]git|[.]github)(/|$)"
+                },
+                {
+                  "pattern": "(^|/)(AGENTS[.]md|secrets[.]txt|[.]env|[.]env[.][A-Za-z0-9._-]+|credentials([.][A-Za-z0-9._-]+)?|id_rsa|id_ed25519)(/|$)"
+                }
+              ]
+            },
+            "description": "Literal repo-relative file only; known protected components denied statically. Separately approved protected-path registry, canonical containment and symlink denial must be externally enforced; schema validity never authorizes access."
+          },
+          "description": "Exact file paths only; no glob or directory grants. Reject protected paths under schema and independently enforced owner-approved registry."
+        },
+        "allowed_commands": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,39}@[1-9][0-9]*$"
+          }
+        },
+        "credentials": {
+          "const": "none"
+        },
+        "network": {
+          "const": "disabled"
+        },
+        "command_registry_version": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required_artifacts",
+        "receipt_version",
+        "manifest_version",
+        "digest_algorithm",
+        "publication_mode"
+      ],
+      "properties": {
+        "required_artifacts": {
+          "type": "array",
+          "minItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "execution-receipt.json",
+              "validation-results.json",
+              "changes.patch",
+              "artifact-manifest.json"
+            ]
+          },
+          "allOf": [
+            {
+              "contains": {
+                "const": "execution-receipt.json"
+              }
+            },
+            {
+              "contains": {
+                "const": "validation-results.json"
+              }
+            },
+            {
+              "contains": {
+                "const": "artifact-manifest.json"
+              }
+            }
+          ]
+        },
+        "receipt_version": {
+          "const": "1"
+        },
+        "manifest_version": {
+          "const": "1"
+        },
+        "digest_algorithm": {
+          "const": "sha256"
+        },
+        "publication_mode": {
+          "const": "separate-authorized-publisher"
+        }
+      }
+    },
+    "failure_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unauthorized_action",
+        "revision_mismatch",
+        "timeout",
+        "inference_unavailable"
+      ],
+      "properties": {
+        "unauthorized_action": {
+          "const": "stop"
+        },
+        "revision_mismatch": {
+          "const": "stop"
+        },
+        "timeout": {
+          "const": "terminate"
+        },
+        "inference_unavailable": {
+          "const": "blocked"
+        }
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grant_version",
+        "grant_id",
+        "grant_revision",
+        "comment_id",
+        "owner_login",
+        "comment_created_at",
+        "comment_updated_at",
+        "grant_sha256",
+        "issued_at",
+        "expires_at",
+        "revocation_registry_ref"
+      ],
+      "properties": {
+        "grant_version": {
+          "const": "1"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$"
+        },
+        "grant_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "comment_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner_login": {
+          "const": "samuel-santos-engineer"
+        },
+        "comment_created_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "comment_updated_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "grant_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "issued_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "expires_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "revocation_registry_ref": {
+          "type": "string",
+          "pattern": "^https://github[.]com/samuel-santos-engineer/AIQuantTradingResearch/issues/[0-9]+$",
+          "description": "Must equal independently owner-approved fixed registry URL; task-selected registry is never authoritative."
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "execution"
+        ],
+        "properties": {
+          "execution": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "synthetic-patch"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "required": [
+              "required_artifacts"
+            ],
+            "properties": {
+              "required_artifacts": {
+                "contains": {
+                  "const": "changes.patch"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "evidence": {
+            "required": [
+              "required_artifacts"
+            ],
+            "properties": {
+              "required_artifacts": {
+                "not": {
+                  "contains": {
+                    "const": "changes.patch"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$comment": "Design-only Draft 2020-12. Schema cannot enforce authenticated owner grant, strict duplicate-key JSON rejection, RFC 8785 digest, revocation, replay, protected-path registry, symlink containment, command registry, or zero-billability preflight. All are mandatory external fail-closed gates."
+}
