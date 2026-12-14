@@ -2,7 +2,8 @@
 
 This module is sent as a fixed argv element to one isolated, no-network
 fixture container. It never accepts report, frame, path, or command bytes from
-the caller. The only scenarios are the three transport controls in the grant.
+the caller. Archive-stall is blocked by the adapter until a permitted bounded
+control can prove the required in-flight daemon state.
 """
 
 import argparse
@@ -18,7 +19,7 @@ import time
 _OUTPUT = Path("/output")
 _FRAME = b'{"case":"invented-only","kind":"frame","schema":"aiq-wp02c-transport-v1"}\n'
 _REPORT = b'{"case":"invented-only","kind":"report","schema":"aiq-wp02c-transport-v1"}\n'
-_CASES = ("success", "bad-ack", "archive-stall")
+_CASES = ("success", "bad-ack", "no-ack")
 _NONCE = re.compile(r"[0-9a-f]{32}\Z")
 _ACK_SECONDS = 9.0
 _EXIT_BAD_ACK = 42
@@ -118,7 +119,7 @@ def _wait_for_ack(fd, nonce):
             _require(set(os.listdir(fd)) == required | {"transfer.done"})
             return current
         time.sleep(min(0.05, max(0.0, end - time.monotonic())))
-    return False
+    return None
 
 
 class _Parser(argparse.ArgumentParser):
@@ -140,9 +141,6 @@ def main(argv=None):
         args = _arguments(sys.argv[1:] if argv is None else argv)
         fd = _output_directory()
         try:
-            if args.case == "archive-stall":
-                while True:
-                    time.sleep(30.0)
             _write_fixed(fd, "ml-evaluation.json", _REPORT)
             _write_fixed(fd, "private.json", _FRAME)
             os.fsync(fd)
