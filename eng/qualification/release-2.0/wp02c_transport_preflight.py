@@ -1,9 +1,11 @@
 """One bounded WP02-C invented-byte transport preflight per invocation.
 
 The adapter uses only a pre-existing, digest-addressed local fixture image and
-one explicitly selected Linux Engine socket. It has no network-capable
-container, arbitrary command, mount, port, input-data or retry option. The
-reviewed WP02-C Engine implementation is loaded from its exact pinned Git blob.
+one explicitly selected Linux Engine socket. It fails closed until a separate
+owner-authorized check establishes that the endpoint reaches the authorized
+daemon directly. It has no network-capable container, arbitrary command,
+mount, port, input-data or retry option. The reviewed WP02-C Engine
+implementation is loaded from its exact pinned Git blob.
 """
 
 import argparse
@@ -31,15 +33,19 @@ _LABEL = "com.aiquanttradingresearch.wp02c-transport-fixture"
 _IMAGE = re.compile(r"sha256:[0-9a-f]{64}\Z")
 _DAEMON_ID = re.compile(r"[A-Za-z0-9:._-]{1,128}\Z")
 _SCENARIOS = ("success", "bad-ack", "no-ack", "archive-stall")
+# Do not enable from a caller-provided flag; this requires a separate owner grant.
+_DIRECT_ENDPOINT_VERIFIED = False
 _MEMORY = 128 * 1024 * 1024
 _CPU_NANOS = 500_000_000
 _PIDS = 32
 _OUTPUT_TMPFS = "rw,noexec,nosuid,nodev,size=1048576,mode=0700,uid=1000,gid=1000"
 _START_BUDGET = 45.0
 _WATCHDOG_AFTER = 24.0
-_STOP_RESERVE = 2.0
-_CONFIRM_SECONDS = 3.0
-_CLEANUP_SECONDS = 4.0
+_STOP_ISSUE_SECONDS = 2.0
+_STOP_CONFIRM_SECONDS = 3.0
+_REMOVAL_SECONDS = 4.0
+_QUIESCENCE_SECONDS = 1.0
+_WATCHDOG_REPORT_LIMIT = 512
 _FRAME_LIMIT = 131_072
 _REPORT_LIMIT = 262_144
 
@@ -243,108 +249,234 @@ def _inspect_named(runner, engine, name, token, deadline):
     return info
 
 
-def _cleanup_owned(runner, engine, name, token, deadline, *, require_watchdog_kill=False):
+def _cleanup_cutoffs(trigger_at):
+    stop_issue = trigger_at + _STOP_ISSUE_SECONDS
+    stop_confirm = stop_issue + _STOP_CONFIRM_SECONDS
+    removal = stop_confirm + _REMOVAL_SECONDS
+    quiescence = removal + _QUIESCENCE_SECONDS
+    return {
+        "stopIssue": stop_issue,
+        "stopConfirm": stop_confirm,
+        "removal": removal,
+        "quiescence": quiescence,
+    }
+
+
+def _new_cleanup_state():
+    return {
+        "containerId": None,
+        "ownership": "not-observed",
+        "nativeStop": "not-needed",
+        "removal": "not-yet-observed",
+        "watchdogCriterion": "not-applicable",
+        "stopIssued": False,
+        "watchdogKillIssued": False,
+    }
+
+
+def _cleanup_owned(runner, engine, name, token, cutoffs, cleanup_state,
+                   *, require_watchdog_kill=False):
+    stop_confirmed = cleanup_state["nativeStop"] == "confirmed"
+    safe_remove_phase = (cleanup_state["containerId"] is not None
+                         and cleanup_state["nativeStop"] in ("confirmed", "not-needed"))
+    if safe_remove_phase:
+        lookup_deadline = cutoffs["removal"]
+    elif cleanup_state["stopIssued"]:
+        lookup_deadline = cutoffs["stopConfirm"]
+    else:
+        lookup_deadline = cutoffs["stopIssue"]
     try:
-        info = _inspect_named(runner, engine, name, token, deadline)
+        info = _inspect_named(runner, engine, name, token, lookup_deadline)
     except BaseException:
-        return "U"
+        cleanup_state["ownership"] = "unconfirmed"
+        cleanup_state["removal"] = "unconfirmed"
+        return cleanup_state
     if info is None:
-        return "A"
+        if cleanup_state["containerId"] is None:
+            cleanup_state["ownership"] = "not-observed"
+            cleanup_state["removal"] = "not-yet-observed"
+        else:
+            cleanup_state["ownership"] = "verified"
+            cleanup_state["removal"] = "absence-verified"
+        return cleanup_state
+
     container_id = info["Id"]
+    if cleanup_state["containerId"] is None:
+        cleanup_state["containerId"] = container_id
+    elif cleanup_state["containerId"] != container_id:
+        cleanup_state["ownership"] = "unconfirmed"
+        cleanup_state["removal"] = "unconfirmed"
+        return cleanup_state
+    cleanup_state["ownership"] = "verified"
     state = info.get("State")
     if type(state) is not dict:
-        return "U"
-    stop_confirmed = False
-    criterion_ok = True
-    try:
-        if state.get("Running") is True:
-            stop_deadline = deadline - _STOP_RESERVE
-            if time.monotonic() >= stop_deadline:
-                return "U"
-            engine.stop(container_id, stop_deadline)
-            state = runner._native_exit(engine, container_id, deadline)
-            stop_confirmed = True
-        elif state.get("Status") == "exited" and state.get("Running") is False:
-            state = runner._native_exit(engine, container_id, deadline)
-            stop_confirmed = True
-        elif state.get("Status") == "created" and state.get("Running") is False:
-            stop_confirmed = True
-        else:
-            return "U"
-    except BaseException:
-        return "U"
-    if state.get("OOMKilled") is not False or state.get("Error") != "":
-        criterion_ok = False
-    if require_watchdog_kill and state.get("ExitCode") != 137:
-        criterion_ok = False
-    for attempt in range(2):
+        cleanup_state["nativeStop"] = "unconfirmed"
+        cleanup_state["removal"] = "unconfirmed"
+        return cleanup_state
+
+    if not stop_confirmed:
         try:
-            engine.remove(container_id, deadline)
+            if state.get("Running") is True:
+                if not cleanup_state["stopIssued"]:
+                    if time.monotonic() >= cutoffs["stopIssue"]:
+                        cleanup_state["nativeStop"] = "unconfirmed"
+                        cleanup_state["removal"] = "unconfirmed"
+                        return cleanup_state
+                    if require_watchdog_kill:
+                        cleanup_state["stopIssued"] = True
+                        status, raw = engine._exchange(
+                            "POST", f"/containers/{container_id}/kill?signal=SIGKILL",
+                            cutoffs["stopIssue"], 4096,
+                        )
+                        cleanup_state["watchdogKillIssued"] = status == 204 and not raw
+                        runner._wipe(raw)
+                    else:
+                        cleanup_state["stopIssued"] = True
+                        engine.stop(container_id, cutoffs["stopIssue"])
+                state = runner._native_exit(engine, container_id, cutoffs["stopConfirm"])
+                stop_confirmed = True
+                cleanup_state["nativeStop"] = "confirmed"
+            elif state.get("Status") == "exited" and state.get("Running") is False:
+                state = runner._native_exit(engine, container_id, cutoffs["stopConfirm"])
+                stop_confirmed = True
+                cleanup_state["nativeStop"] = "confirmed"
+            elif state.get("Status") == "created" and state.get("Running") is False:
+                cleanup_state["nativeStop"] = "not-needed"
+            else:
+                cleanup_state["nativeStop"] = "unconfirmed"
+                cleanup_state["removal"] = "unconfirmed"
+                return cleanup_state
         except BaseException:
-            try:
-                remaining = _inspect_named(runner, engine, name, token, deadline)
-            except BaseException:
-                return "S" if stop_confirmed else "U"
+            cleanup_state["nativeStop"] = "unconfirmed"
+            cleanup_state["removal"] = "unconfirmed"
+            return cleanup_state
+    elif state.get("Running") is True or state.get("Status") not in ("created", "exited"):
+        cleanup_state["nativeStop"] = "unconfirmed"
+        cleanup_state["removal"] = "unconfirmed"
+        return cleanup_state
+
+    if require_watchdog_kill:
+        clean_stop = (state.get("OOMKilled") is False and state.get("Error") == "")
+        if (cleanup_state["nativeStop"] == "confirmed" and state.get("ExitCode") == 137
+                and clean_stop and cleanup_state["watchdogKillIssued"] is True):
+            cleanup_state["watchdogCriterion"] = "met"
         else:
-            try:
-                remaining = _inspect_named(runner, engine, name, token, deadline)
-            except BaseException:
-                return "S" if stop_confirmed else "U"
+            cleanup_state["watchdogCriterion"] = "failed"
+    elif state.get("OOMKilled") is False and state.get("Error") == "":
+        cleanup_state["watchdogCriterion"] = "not-applicable"
+    else:
+        cleanup_state["watchdogCriterion"] = "failed"
+
+    for attempt in range(2):
+        if time.monotonic() >= cutoffs["removal"]:
+            cleanup_state["removal"] = "unconfirmed"
+            return cleanup_state
+        delete_returned = True
+        try:
+            engine.remove(container_id, cutoffs["removal"])
+        except BaseException:
+            delete_returned = False
+        try:
+            remaining = _inspect_named(runner, engine, name, token, cutoffs["removal"])
+        except BaseException:
+            cleanup_state["removal"] = "unconfirmed"
+            return cleanup_state
         if remaining is None:
-            return "R" if criterion_ok else "C"
+            cleanup_state["removal"] = (
+                "removed-and-verified" if delete_returned else "absence-verified"
+            )
+            return cleanup_state
         if remaining.get("Id") != container_id:
-            return "U"
+            cleanup_state["ownership"] = "unconfirmed"
+            cleanup_state["removal"] = "unconfirmed"
+            return cleanup_state
         remaining_state = remaining.get("State")
         if (type(remaining_state) is not dict or remaining_state.get("Running") is True
                 or remaining_state.get("Status") not in ("created", "exited")):
-            return "S" if stop_confirmed else "U"
+            cleanup_state["removal"] = "unconfirmed"
+            return cleanup_state
         if attempt == 1:
-            return "S" if stop_confirmed else "U"
-    return "S" if stop_confirmed else "U"
+            cleanup_state["removal"] = "unconfirmed"
+            return cleanup_state
+    cleanup_state["removal"] = "unconfirmed"
+    return cleanup_state
 
 
-def _write_status(fd, value):
+def _watchdog_report(cleanup_state, outcome):
+    return {
+        "ownership": cleanup_state["ownership"],
+        "nativeStop": cleanup_state["nativeStop"],
+        "removal": cleanup_state["removal"],
+        "watchdogCriterion": cleanup_state["watchdogCriterion"],
+        "watchdogOutcome": outcome,
+    }
+
+
+def _write_status(fd, report):
     try:
-        os.write(fd, value)
+        payload = json.dumps(report, sort_keys=True, separators=(",", ":")).encode("ascii")
+        if len(payload) <= _WATCHDOG_REPORT_LIMIT:
+            return os.write(fd, payload) == len(payload)
     except OSError:
-        pass
+        return False
+    return False
 
 
 def _watchdog_child(command_fd, status_fd, socket_path, endpoint_identity, daemon_id,
-                    peer_identity, name, token, trigger_at, runner):
-    status = b"F"
+                    peer_identity, name, token, trigger_at, cutoffs, runner):
+    cleanup_state = _new_cleanup_state()
+    outcome = "failed"
     try:
         timeout = max(0.0, trigger_at - time.monotonic())
         readable, _, _ = select.select([command_fd], [], [], timeout)
         message = os.read(command_fd, 1) if readable else None
-        if message == b"D":
-            status = b"D"
+        timed_out = message is None
+        if timed_out:
+            outcome = "triggered-incomplete"
+        elif message == b"C":
+            outcome = "parent-cleanup-incomplete"
+        elif message == b"":
+            outcome = "parent-failure-incomplete"
         else:
-            timed_out = message is None
-            engine = _bound_engine(
-                runner, socket_path, endpoint_identity, daemon_id, peer_identity,
+            outcome = "invalid-command-cleanup"
+        engine = _bound_engine(
+            runner, socket_path, endpoint_identity, daemon_id, peer_identity,
+        )
+        while time.monotonic() < cutoffs["removal"]:
+            cleanup_state = _cleanup_owned(
+                runner, engine, name, token, cutoffs, cleanup_state,
+                require_watchdog_kill=timed_out,
             )
-            end = max(time.monotonic(), trigger_at) + _STOP_RESERVE + _CONFIRM_SECONDS + _CLEANUP_SECONDS
-            uncertain = False
-            while time.monotonic() < end:
-                result = _cleanup_owned(
-                    runner, engine, name, token, end, require_watchdog_kill=timed_out,
-                )
-                if result == "A":
-                    time.sleep(min(0.25, max(0.0, end - time.monotonic())))
-                    continue
-                if result == "U":
-                    uncertain = True
-                    time.sleep(min(0.25, max(0.0, end - time.monotonic())))
-                    continue
-                status = result.encode("ascii")
+            if cleanup_state["removal"] in ("removed-and-verified", "absence-verified"):
                 break
+            current = time.monotonic()
+            if cleanup_state["containerId"] is None:
+                if current >= cutoffs["stopIssue"]:
+                    if cleanup_state["ownership"] == "not-observed":
+                        cleanup_state["removal"] = "absent-by-cutoff"
+                    break
+                next_cutoff = cutoffs["stopIssue"]
+            elif cleanup_state["nativeStop"] == "unconfirmed":
+                next_cutoff = (cutoffs["stopConfirm"] if cleanup_state["stopIssued"]
+                               else cutoffs["stopIssue"])
+                if current >= next_cutoff:
+                    break
             else:
-                status = b"U" if uncertain else b"A"
+                next_cutoff = cutoffs["removal"]
+            time.sleep(min(0.1, max(0.0, next_cutoff - current)))
+        if timed_out:
+            if cleanup_state["watchdogCriterion"] == "not-applicable":
+                cleanup_state["watchdogCriterion"] = "unconfirmed"
+            if cleanup_state["watchdogCriterion"] != "met":
+                outcome = "triggered-criterion-failed"
+            elif cleanup_state["removal"] in ("removed-and-verified", "absence-verified"):
+                outcome = "triggered-cleaned"
+        elif cleanup_state["removal"] in ("removed-and-verified", "absence-verified"):
+            outcome = "parent-cleanup-verified" if message == b"C" else "parent-failure-cleaned"
     except BaseException:
-        status = b"F"
+        outcome = "failed"
     finally:
-        _write_status(status_fd, status)
+        _write_status(status_fd, _watchdog_report(cleanup_state, outcome))
         for fd in (command_fd, status_fd):
             try:
                 os.close(fd)
@@ -353,7 +485,7 @@ def _watchdog_child(command_fd, status_fd, socket_path, endpoint_identity, daemo
 
 
 def _arm_watchdog(socket_path, endpoint_identity, daemon_id, peer_identity,
-                  name, token, trigger_at, runner):
+                  name, token, trigger_at, cutoffs, runner):
     _require(hasattr(os, "fork") and os.name == "posix")
     command_read, command_write = os.pipe()
     status_read, status_write = os.pipe()
@@ -369,38 +501,114 @@ def _arm_watchdog(socket_path, endpoint_identity, daemon_id, peer_identity,
         try:
             os.setsid()
         except OSError:
-            _write_status(status_write, b"F")
+            _write_status(status_write, {
+                "ownership": "unconfirmed",
+                "nativeStop": "unconfirmed",
+                "removal": "unconfirmed",
+                "watchdogCriterion": "unconfirmed",
+                "watchdogOutcome": "failed",
+            })
             os._exit(1)
         _watchdog_child(command_read, status_write, socket_path, endpoint_identity, daemon_id,
-                        peer_identity, name, token, trigger_at, runner)
+                        peer_identity, name, token, trigger_at, cutoffs, runner)
         os._exit(0)
     os.close(command_read)
     os.close(status_write)
     return pid, command_write, status_read
 
 
-def _finish_watchdog(pid, command_fd, status_fd, message, deadline, *, keep_command_open=False):
-    if command_fd is not None:
-        if message is not None:
-            os.write(command_fd, message)
-        if message is not None or not keep_command_open:
-            os.close(command_fd)
-            command_fd = None
-    readable, _, _ = select.select([status_fd], [], [], max(0.0, deadline - time.monotonic()))
-    status = os.read(status_fd, 1) if readable else b""
-    os.close(status_fd)
-    if status not in (b"D", b"R", b"S", b"A", b"U", b"C", b"F"):
-        status = b"F"
-    while time.monotonic() < deadline:
-        waited, wait_status = os.waitpid(pid, os.WNOHANG)
-        if waited == pid:
-            if command_fd is not None:
+def _valid_watchdog_report(payload):
+    try:
+        value = json.loads(payload.decode("ascii"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    allowed = {
+        "ownership": {"not-applicable", "not-observed", "verified", "unconfirmed"},
+        "nativeStop": {"not-applicable", "not-needed", "confirmed", "unconfirmed"},
+        "removal": {"not-applicable", "not-yet-observed", "absent-by-cutoff",
+                    "absence-verified", "removed-and-verified", "unconfirmed"},
+        "watchdogCriterion": {"not-applicable", "unconfirmed", "met", "failed"},
+        "watchdogOutcome": {"parent-cleanup-verified", "triggered-cleaned", "triggered-incomplete",
+                            "triggered-criterion-failed", "parent-failure-cleaned",
+                            "parent-failure-incomplete", "invalid-command-cleanup", "failed"},
+    }
+    if type(value) is not dict or set(value) != set(allowed):
+        return None
+    if any(value.get(key) not in values for key, values in allowed.items()):
+        return None
+    return value
+
+
+def _finish_watchdog(pid, command_fd, status_fd, message, report_cutoff,
+                     quiescence_cutoff):
+    report = {
+        "ownership": "unconfirmed",
+        "nativeStop": "unconfirmed",
+        "removal": "unconfirmed",
+        "watchdogCriterion": "not-applicable",
+        "watchdogOutcome": "failed",
+        "childQuiescence": "unconfirmed",
+    }
+    command_open = command_fd is not None
+    status_open = status_fd is not None
+    try:
+        if command_open and message is not None:
+            try:
+                written = os.write(command_fd, message)
+                if written != len(message):
+                    report["watchdogOutcome"] = "failed"
+            except OSError:
+                # The child may already have closed its command end after
+                # completing cleanup. Continue reading its report below.
+                report["watchdogOutcome"] = "failed"
+        if command_open:
+            try:
                 os.close(command_fd)
-            return status if os.WIFEXITED(wait_status) and os.WEXITSTATUS(wait_status) == 0 else b"F"
-        time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
-    if command_fd is not None:
-        os.close(command_fd)
-    raise _Rejected("independent watchdog did not quiesce")
+            finally:
+                command_open = False
+        readable, _, _ = select.select(
+            [status_fd], [], [], max(0.0, report_cutoff - time.monotonic()),
+        )
+        if readable:
+            payload = os.read(status_fd, _WATCHDOG_REPORT_LIMIT + 1)
+            parsed = _valid_watchdog_report(payload)
+            if parsed is not None:
+                report.update(parsed)
+        if status_open:
+            try:
+                os.close(status_fd)
+            finally:
+                status_open = False
+        while time.monotonic() < quiescence_cutoff:
+            try:
+                waited, wait_status = os.waitpid(pid, os.WNOHANG)
+            except OSError:
+                report["childQuiescence"] = "unconfirmed"
+                report["watchdogOutcome"] = "failed"
+                break
+            if waited == pid:
+                if os.WIFEXITED(wait_status) and os.WEXITSTATUS(wait_status) == 0:
+                    report["childQuiescence"] = "reaped"
+                else:
+                    report["watchdogOutcome"] = "failed"
+                break
+            time.sleep(min(0.01, max(0.0, quiescence_cutoff - time.monotonic())))
+        return report
+    except BaseException:
+        report["childQuiescence"] = "unconfirmed"
+        report["watchdogOutcome"] = "failed"
+        return report
+    finally:
+        if command_open:
+            try:
+                os.close(command_fd)
+            except OSError:
+                pass
+        if status_open:
+            try:
+                os.close(status_fd)
+            except OSError:
+                pass
 
 
 def _container_body(image, token, producer_source, scenario, nonce):
@@ -475,17 +683,24 @@ def _fixture(runner, args):
     nonce = os.urandom(16).hex()
     started = time.monotonic()
     watchdog_at = started + _WATCHDOG_AFTER
-    watchdog_deadline = watchdog_at + _STOP_RESERVE + _CONFIRM_SECONDS + _CLEANUP_SECONDS + 1.0
-    work_deadline = min(overall_end, watchdog_at - _STOP_RESERVE - _CONFIRM_SECONDS
-                        - _CLEANUP_SECONDS - 1.0)
+    cleanup_cutoffs = _cleanup_cutoffs(watchdog_at)
+    cleanup_reserve = cleanup_cutoffs["quiescence"] - watchdog_at
+    work_deadline = min(overall_end, watchdog_at - cleanup_reserve - 1.0)
     pid, command_fd, status_fd = _arm_watchdog(
         args.engine_socket, endpoint_identity, args.daemon_id, peer_identity,
-        name, token, watchdog_at, runner,
+        name, token, watchdog_at, cleanup_cutoffs, runner,
     )
     frame = report = None
-    own_cleanup = False
     primary_failed = False
-    watch_status = b"F"
+    primary_stage = "create"
+    watchdog_report = {
+        "ownership": "unconfirmed",
+        "nativeStop": "unconfirmed",
+        "removal": "unconfirmed",
+        "watchdogCriterion": "unconfirmed",
+        "watchdogOutcome": "failed",
+        "childQuiescence": "unconfirmed",
+    }
     try:
         create_deadline = work_deadline
         body = _container_body(args.fixture_image_digest, token, producer_source, args.scenario, nonce)
@@ -495,18 +710,22 @@ def _fixture(runner, args):
                  and re.fullmatch(r"[0-9a-f]{64}", created["Id"]))
         container_id = created["Id"]
         command = body["Cmd"]
+        primary_stage = "container-inspect"
         info = _inspect_named(runner, engine, name, token, work_deadline)
         _require(info is not None and info.get("Id") == container_id)
         _verify_container(info, args.fixture_image_digest, name, token, command)
+        primary_stage = "container-start"
         engine.start(container_id, work_deadline)
 
         end = work_deadline
+        primary_stage = "frame-transfer"
         while frame is None:
             frame = engine.get_archive(container_id, Path("/output/private.json"), end,
                                        _FRAME_LIMIT, pending=True)
             if frame is None:
                 _require(runner._running(runner._container_state(engine, container_id, end)))
                 time.sleep(min(0.05, max(0.0, end - time.monotonic())))
+        primary_stage = "report-transfer"
         report = engine.get_archive(container_id, Path("/output/ml-evaluation.json"), end,
                                      _REPORT_LIMIT)
         fixture_frame = b'{"case":"invented-only","kind":"frame","schema":"aiq-wp02c-transport-v1"}\n'
@@ -515,6 +734,7 @@ def _fixture(runner, args):
         expected_exit = 0
         ack_put_confirmed = True
         ack_outcome = "matched"
+        primary_stage = "acknowledgement"
         if args.scenario == "no-ack":
             expected_exit = 43
             ack_put_confirmed = False
@@ -528,27 +748,35 @@ def _fixture(runner, args):
                 marker = bytes(marker)
                 expected_exit = 42
                 ack_outcome = "mismatch"
+            primary_stage = "acknowledgement"
             engine.put_marker(container_id, marker, end)
+        primary_stage = "native-exit"
         state = runner._native_exit(engine, container_id, end)
         _require(state.get("ExitCode") == expected_exit and state.get("OOMKilled") is False
                  and state.get("Error") == "")
-        cleanup_status = _cleanup_owned(
-            runner, engine, name, token,
-            min(overall_end, time.monotonic() + _CLEANUP_SECONDS),
-        )
-        _require(cleanup_status == "R")
-        own_cleanup = True
-        watch_status = _finish_watchdog(
-            pid, command_fd, status_fd, b"D", min(watchdog_deadline,
-                                                   time.monotonic() + _CLEANUP_SECONDS),
-        )
+        primary_stage = "cleanup-handoff"
+        finish_command_fd, finish_status_fd = command_fd, status_fd
         command_fd = status_fd = None
-        _require(watch_status == b"D")
+        watchdog_report = _finish_watchdog(
+            pid, finish_command_fd, finish_status_fd, b"C", cleanup_cutoffs["removal"],
+            cleanup_cutoffs["quiescence"],
+        )
+        _require(watchdog_report["ownership"] == "verified"
+                 and watchdog_report["nativeStop"] in ("confirmed", "not-needed")
+                 and watchdog_report["removal"] in ("removed-and-verified", "absence-verified")
+                 and watchdog_report["watchdogOutcome"] == "parent-cleanup-verified"
+                 and watchdog_report["childQuiescence"] == "reaped")
         return {"scenario": args.scenario, "passed": True, "archiveGets": 2,
                 "ackPutConfirmed": ack_put_confirmed, "expectedExitConfirmed": True,
                 "ackOutcome": ack_outcome,
                 "watchdogArmed": True, "watchdogTriggered": False,
-                "taskCleanupConfirmed": True, "inventedBytesOnly": True}
+                "ownership": watchdog_report["ownership"],
+                "nativeStop": watchdog_report["nativeStop"],
+                "removal": watchdog_report["removal"],
+                "watchdogCriterion": watchdog_report["watchdogCriterion"],
+                "watchdogOutcome": watchdog_report["watchdogOutcome"],
+                "childQuiescence": watchdog_report["childQuiescence"],
+                "inventedBytesOnly": True}
     except BaseException:
         primary_failed = True
     finally:
@@ -557,34 +785,28 @@ def _fixture(runner, args):
         if type(report) is bytearray:
             runner._wipe(report)
         if command_fd is not None and status_fd is not None:
-            try:
-                watch_status = _finish_watchdog(
-                    pid, command_fd, status_fd, b"D" if own_cleanup else None,
-                    watchdog_deadline,
-                )
-            except BaseException:
-                watch_status = b"F"
+            finish_command_fd, finish_status_fd = command_fd, status_fd
             command_fd = status_fd = None
+            watchdog_report = _finish_watchdog(
+                pid, finish_command_fd, finish_status_fd,
+                None, cleanup_cutoffs["removal"], cleanup_cutoffs["quiescence"],
+            )
     if primary_failed:
-        raise _FixtureFailure(_cleanup_disposition(watch_status))
+        effective_cleanup = {
+            "ownership": watchdog_report["ownership"],
+            "nativeStop": watchdog_report["nativeStop"],
+            "removal": watchdog_report["removal"],
+            "watchdogCriterion": watchdog_report["watchdogCriterion"],
+        }
+        raise _FixtureFailure(primary_stage, effective_cleanup, watchdog_report)
 
 
 class _FixtureFailure(Exception):
-    def __init__(self, cleanup_disposition):
+    def __init__(self, primary_stage, cleanup_state, watchdog_report):
         super().__init__("transport fixture failed")
-        self.cleanup_disposition = cleanup_disposition
-
-
-def _cleanup_disposition(status):
-    return {
-        b"D": "parent-cleanup-verified",
-        b"R": "task-removed-and-verified",
-        b"S": "native-stop-confirmed-removal-unconfirmed",
-        b"A": "not-observed-by-cutoff-indeterminate",
-        b"U": "ownership-or-daemon-state-indeterminate",
-        b"C": "removed-watchdog-criterion-failed",
-        b"F": "watchdog-outcome-unconfirmed",
-    }.get(status, "watchdog-outcome-unconfirmed")
+        self.primary_stage = primary_stage
+        self.cleanup_state = cleanup_state
+        self.watchdog_report = watchdog_report
 
 
 class _Parser(argparse.ArgumentParser):
@@ -612,6 +834,14 @@ def main(argv=None):
                 "daemonOperationStarted": False,
             }, sort_keys=True, separators=(",", ":")) + "\n")
             return 2
+        if not _DIRECT_ENDPOINT_VERIFIED:
+            sys.stdout.write(json.dumps({
+                "scenario": args.scenario,
+                "status": "BLOCKED",
+                "reason": "direct-endpoint-owner-verification-required",
+                "daemonOperationStarted": False,
+            }, sort_keys=True, separators=(",", ":")) + "\n")
+            return 2
         runner = _load_runner()
         summary = _fixture(runner, args)
         if summary.get("passed") is not True:
@@ -620,11 +850,19 @@ def main(argv=None):
         return 0
     except _FixtureFailure as error:
         scenario = args.scenario if "args" in locals() else "unknown"
+        cleanup = error.cleanup_state
+        watchdog = error.watchdog_report
         sys.stdout.write(json.dumps({
             "scenario": scenario,
             "status": "FAILED",
             "reason": "transport-preflight-failed",
-            "cleanupDisposition": error.cleanup_disposition,
+            "primaryStage": error.primary_stage,
+            "ownership": cleanup.get("ownership", "unconfirmed"),
+            "nativeStop": cleanup.get("nativeStop", "unconfirmed"),
+            "removal": cleanup.get("removal", "unconfirmed"),
+            "watchdogCriterion": cleanup.get("watchdogCriterion", "unconfirmed"),
+            "watchdogOutcome": watchdog.get("watchdogOutcome", "failed"),
+            "childQuiescence": watchdog.get("childQuiescence", "unconfirmed"),
         }, sort_keys=True, separators=(",", ":")) + "\n")
         return 1
     except KeyboardInterrupt:
