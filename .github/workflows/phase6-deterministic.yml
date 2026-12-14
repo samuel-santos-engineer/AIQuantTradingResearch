@@ -1,0 +1,64 @@
+# P6-02 static proposal; NOT an authorized executable Phase 6 runner.
+# P6-01 mandatory controls are not yet implemented. See issue #505.
+# Manual dispatch is not permission to spend, run tests, or access data.
+name: "Phase 6 deterministic read-only foundation (BLOCKED)"
+run-name: "P6-02 BLOCKED / ${{ github.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Exact 40-character source commit SHA (request, never a trust anchor)"
+        required: true
+        type: string
+      task_contract_ref:
+        description: "Task contract locator (request only; not an authorization)"
+        required: true
+        type: string
+
+# Explicitly disable GITHUB_TOKEN access for the only job.
+permissions: {}
+
+concurrency:
+  group: "phase6-deterministic-manual"
+  cancel-in-progress: false
+
+jobs:
+  fail-closed-unimplemented-preflight:
+    name: "BLOCKED - external controls unavailable"
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    env:
+      # Explicitly non-authoritative: neither value is read by the job.
+      PHASE6_EXECUTION_MODE: "read-only"
+      PHASE6_PRECHECK_STATE: "UNIMPLEMENTED"
+    steps:
+      - name: "Reject execution: no independently enforced P6-01 preflight"
+        # Deliberately no checkout, actions, shell access to task-controlled
+        # inputs, artifact upload, secrets, or executable inventory.
+        # This step is the only executable behavior in this proposal.
+        run: |
+          echo "BLOCKED: P6-01 owner grant verification, revocation registry, replay ledger, protected-path registry, command registry and zero-cost dispatch interlock are not implemented."
+          echo "BLOCKED: no authenticated source SHA binding, network isolation or separate evidence publisher is qualified."
+          echo "No inventory, execution receipt, validation-results or artifact manifest was produced."
+          exit 1
+
+# DESIGN CONTRACT (NOT IMPLEMENTED):
+# - Before *any* GitHub runner dispatch, an independently trusted external
+#   controller must verify the task schema and fixed owner-grant-v1 record,
+#   owner identity, exact commit SHA, comment metadata, RFC 8785 digest,
+#   expiry and scope equality; then check revocation, atomically claim replay,
+#   and enforce externally the zero-billable-cost gate. No task-selected
+#   registry or anchor is authoritative. The task inputs above are untrusted.
+# - Only separately approved registry-keyed commands and exact literal paths
+#   may be inventoried, with canonical containment and symlink denial, in an
+#   independently qualified offline runner. No agent inference or deployment.
+# - A future revision must create execution-receipt.json,
+#   validation-results.json, artifact-manifest.json with P6-01 bindings and
+#   SHA-256 integrity, including explicit incomplete failure evidence; an
+#   independently authorized publisher must verify/read back publication.
+# - This YAML does none of those things. A workflow_dispatch event on this
+#   proposal would still consume runner capacity and could incur cost.
+#   DO NOT MERGE, REGISTER OR DISPATCH without distinct owner authorization,
+#   independent review, implemented gates and zero-cost proof.
