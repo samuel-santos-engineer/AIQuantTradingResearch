@@ -1,0 +1,89 @@
+# P6-02 static proposal; NOT an authorized executable Phase 6 runner.
+# P6-01 mandatory controls are not yet implemented. See issue #505.
+# Manual dispatch is not permission to spend, run tests, or access data.
+name: "Phase 6 deterministic read-only foundation (BLOCKED)"
+run-name: "P6-02 BLOCKED / ${{ github.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: "Exact 40-character source commit SHA (request, never a trust anchor)"
+        required: true
+        type: string
+      task_contract_ref:
+        description: "Task contract locator (request only; not an authorization)"
+        required: true
+        type: string
+
+# Deny all configurable GITHUB_TOKEN permissions at workflow scope.
+# This does NOT prevent token issuance or prove absence of platform credentials,
+# network connectivity, credential exposure, or runner isolation.
+permissions: {}
+
+concurrency:
+  group: "phase6-deterministic-manual"
+  cancel-in-progress: false
+
+jobs:
+  fail-closed-unimplemented-preflight:
+    name: "BLOCKED - external controls unavailable"
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    # Deny configurable GITHUB_TOKEN permissions at job scope as well.
+    # Token restriction is not an OS sandbox or network isolation.
+    permissions: {}
+    env:
+      # Explicitly non-authoritative: neither value is read by the job.
+      PHASE6_EXECUTION_MODE: "read-only"
+      PHASE6_PRECHECK_STATE: "UNIMPLEMENTED"
+    steps:
+      - name: "Reject execution: no independently enforced P6-01 preflight"
+        # Deliberately no checkout, actions, shell access to task-controlled
+        # inputs, artifact upload, secrets, or executable inventory.
+        # This step is the only executable behavior in this proposal.
+        run: |
+          echo "BLOCKED: P6-01 owner grant verification, revocation registry, replay ledger, protected-path registry, command registry and zero-cost dispatch interlock are not implemented."
+          echo "BLOCKED: no authenticated source SHA binding, network isolation or separate evidence publisher is qualified."
+          echo "No inventory, execution receipt, validation-results or artifact manifest was produced."
+          exit 1
+
+# DESIGN CONTRACT (NOT IMPLEMENTED):
+# - Before ANY dispatch (including direct dispatch/rerun), independently
+#   authenticated, owner-approved external controls must bind the exact task,
+#   requested source commit SHA AND trusted workflow revision to the grant.
+#   Required checks include the task schema, fixed owner-grant-v1 identity
+#   and GitHub comment metadata, RFC 8785 digest, full scope equality,
+#   expiry, revocation, and atomic replay prevention. Trusted fixed
+#   revocation/protected-path/command registries and independent cost policy
+#   must be verified; no self-authorizing inputs or task-selected anchors.
+#   These pre-dispatch controls do NOT exist in this P6-02A proposal.
+# - Direct dispatch/rerun cannot be made cost-safe by YAML comments, draft
+#   status, concurrency, unconditional exit 1, or timeout-minutes: 1.
+#   GitHub may allocate a hosted runner and charge for startup or usage
+#   even if the job fails immediately. A separately enforceable no-charge
+#   or explicitly owner-approved cost interlock is mandatory before dispatch.
+#   Until independently qualified, the workflow MUST remain unregistered
+#   and un-dispatched. The inputs above are untrusted request strings.
+# - Future read-only inventory requires deterministic, registry-keyed fixed
+#   commands and exact literal paths, canonical containment, protected-path
+#   checks, symlink denial, and independently qualified process/network
+#   isolation in an offline runner. None are implemented here. Hosted
+#   ubuntu-latest is a mutable runner label, not a pinned isolation guarantee.
+#   There is no agent inference, successful execution, or deployment.
+# - Future acceptance requires deterministic inventory output; structured
+#   execution-receipt.json, validation-results.json and
+#   artifact-manifest.json with P6-01 task/grant/source/workflow provenance,
+#   versioned fields, command outcomes, raw-byte SHA-256 hashes and explicit
+#   missing/incomplete evidence on failure or timeout. Cleanup, process
+#   termination and bounded resource use require evidence, not an exit code.
+#   A separately authorized independent publisher must verify provenance,
+#   artifact integrity and durable GitHub readback. No artifacts, manifest,
+#   publisher, cleanup proof, or termination receipt are produced here.
+# - This YAML implements NONE of those acceptance controls; fixed echo and
+#   exit 1 are only a fail-closed failure signal. run-name github.sha is the
+#   triggering workflow revision, not authenticated requested source SHA.
+#   Neither runner allocation nor total elapsed time/cost is bounded to zero.
+#   DO NOT MERGE, REGISTER, DISPATCH OR RERUN without distinct owner approval,
+#   independent review, implemented/qualified gates and enforced cost policy.
+#   P6-02A static review PASS cannot close issue #505 or qualify runtime.
