@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/AI-Engineering-Toolkit/cloud-execution/contracts/task.schema.json",
+  "title": "AIQR Phase 6 proposed non-Codex task contract",
+  "description": "Design-only contract; validation does not grant execution authority. Authoritative GitHub owner grant must be verified independently.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "identity",
+    "source",
+    "execution",
+    "agent",
+    "security",
+    "evidence",
+    "failure_policy"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "issue_number",
+        "authorization_ref"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$"
+        },
+        "issue_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "authorization_ref": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://github[.]com/samuel-santos-engineer/AIQuantTradingResearch/issues/[0-9]+#issuecomment-[0-9]+$",
+          "description": "Locator only; owner identity, exact grant contents and currency must be independently verified."
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "commit_sha"
+      ],
+      "properties": {
+        "repository": {
+          "const": "samuel-santos-engineer/AIQuantTradingResearch"
+        },
+        "commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "environment",
+        "timeout_minutes"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "read-only",
+            "synthetic-patch"
+          ]
+        },
+        "environment": {
+          "const": "github-actions"
+        },
+        "timeout_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "implementation",
+        "codex_allowed",
+        "model_provider",
+        "model_id"
+      ],
+      "properties": {
+        "implementation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "not": {
+            "pattern": "[Cc][Oo][Dd][Ee][Xx]"
+          },
+          "description": "Non-Codex executor; implementation must separately enforce the Codex ban."
+        },
+        "codex_allowed": {
+          "const": false
+        },
+        "model_provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "model_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "github_write",
+        "production_access",
+        "allowed_paths",
+        "allowed_commands",
+        "credentials",
+        "network"
+      ],
+      "properties": {
+        "github_write": {
+          "const": false
+        },
+        "production_access": {
+          "const": false
+        },
+        "allowed_paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "not": {
+              "pattern": "(^/|(^|/)\\.\\.(/|$)|\\\\|\\x00)"
+            },
+            "description": "Repository-relative path pattern; must be enforced externally including symlinks."
+          }
+        },
+        "allowed_commands": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400,
+            "description": "Exact approved command identifier; must be mapped to a trusted command registry, not passed to a shell."
+          }
+        },
+        "credentials": {
+          "const": "none"
+        },
+        "network": {
+          "const": "disabled"
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required_artifacts"
+      ],
+      "properties": {
+        "required_artifacts": {
+          "type": "array",
+          "minItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "execution-receipt.json",
+              "validation-results.json",
+              "changes.patch",
+              "artifact-manifest.json"
+            ]
+          },
+          "allOf": [
+            {
+              "contains": {
+                "const": "execution-receipt.json"
+              }
+            },
+            {
+              "contains": {
+                "const": "validation-results.json"
+              }
+            },
+            {
+              "contains": {
+                "const": "artifact-manifest.json"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "failure_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unauthorized_action",
+        "revision_mismatch",
+        "timeout",
+        "inference_unavailable"
+      ],
+      "properties": {
+        "unauthorized_action": {
+          "const": "stop"
+        },
+        "revision_mismatch": {
+          "const": "stop"
+        },
+        "timeout": {
+          "const": "terminate"
+        },
+        "inference_unavailable": {
+          "const": "blocked"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "execution": {
+            "properties": {
+              "mode": {
+                "const": "synthetic-patch"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "properties": {
+              "required_artifacts": {
+                "contains": {
+                  "const": "changes.patch"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
