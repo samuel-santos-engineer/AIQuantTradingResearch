@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/samuel-santos-engineer/AIQuantTradingResearch/blob/main/AI-Engineering-Toolkit/cloud-execution/contracts/task.schema.json",
+  "$id": "https://schemas.aiqr.invalid/phase6/task/1.0",
   "title": "AIQR Phase 6 proposed non-Codex task contract",
-  "description": "Design-only contract; validation does not grant execution authority. Authoritative GitHub owner grant must be verified independently.",
+  "description": "Design-only offline/no-inference v1 contract; schema validation never grants execution. Identifier is non-resolving; pin exact repository SHA and schema digest.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -13,7 +13,8 @@
     "agent",
     "security",
     "evidence",
-    "failure_policy"
+    "failure_policy",
+    "authorization"
   ],
   "properties": {
     "schema_version": {
@@ -38,9 +39,8 @@
         },
         "authorization_ref": {
           "type": "string",
-          "format": "uri",
           "pattern": "^https://github[.]com/samuel-santos-engineer/AIQuantTradingResearch/issues/[0-9]+#issuecomment-[0-9]+$",
-          "description": "Locator only; owner identity, exact grant contents and currency must be independently verified."
+          "description": "Locator only. Authenticated owner grant, digest, expiry and revocation must be verified independently."
         }
       }
     },
@@ -67,7 +67,8 @@
       "required": [
         "mode",
         "environment",
-        "timeout_minutes"
+        "timeout_minutes",
+        "cost_ceiling_cents"
       ],
       "properties": {
         "mode": {
@@ -83,6 +84,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 60
+        },
+        "cost_ceiling_cents": {
+          "const": 0
         }
       }
     },
@@ -97,26 +101,16 @@
       ],
       "properties": {
         "implementation": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100,
-          "not": {
-            "pattern": "[Cc][Oo][Dd][Ee][Xx]"
-          },
-          "description": "Non-Codex executor; implementation must separately enforce the Codex ban."
+          "const": "none"
         },
         "codex_allowed": {
           "const": false
         },
         "model_provider": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
+          "const": "none"
         },
         "model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 160
+          "const": "none"
         }
       }
     },
@@ -129,7 +123,8 @@
         "allowed_paths",
         "allowed_commands",
         "credentials",
-        "network"
+        "network",
+        "command_registry_version"
       ],
       "properties": {
         "github_write": {
@@ -147,10 +142,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 240,
+            "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
             "not": {
-              "pattern": "(^/|(^|/)\\.\\.(/|$)|\\\\|\\x00)"
-            },
-            "description": "Repository-relative path pattern; must be enforced externally including symlinks."
+              "pattern": "(^|/)([.]{1,2}|[.]git|[.]github)(/|$)"
+            }
           }
         },
         "allowed_commands": {
@@ -160,9 +155,7 @@
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 400,
-            "description": "Exact approved command identifier; must be mapped to a trusted command registry, not passed to a shell."
+            "pattern": "^[a-z][a-z0-9-]{1,39}@[1-9][0-9]*$"
           }
         },
         "credentials": {
@@ -170,6 +163,10 @@
         },
         "network": {
           "const": "disabled"
+        },
+        "command_registry_version": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     },
@@ -177,7 +174,11 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "required_artifacts"
+        "required_artifacts",
+        "receipt_version",
+        "manifest_version",
+        "digest_algorithm",
+        "publication_mode"
       ],
       "properties": {
         "required_artifacts": {
@@ -209,6 +210,18 @@
               }
             }
           ]
+        },
+        "receipt_version": {
+          "const": "1"
+        },
+        "manifest_version": {
+          "const": "1"
+        },
+        "digest_algorithm": {
+          "const": "sha256"
+        },
+        "publication_mode": {
+          "const": "separate-authorized-publisher"
         }
       }
     },
@@ -235,13 +248,80 @@
           "const": "blocked"
         }
       }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grant_version",
+        "grant_id",
+        "grant_revision",
+        "comment_id",
+        "owner_login",
+        "comment_created_at",
+        "comment_updated_at",
+        "grant_sha256",
+        "issued_at",
+        "expires_at",
+        "revocation_registry_ref"
+      ],
+      "properties": {
+        "grant_version": {
+          "const": "1"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{7,79}$"
+        },
+        "grant_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "comment_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner_login": {
+          "const": "samuel-santos-engineer"
+        },
+        "comment_created_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "comment_updated_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "grant_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "issued_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "expires_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "revocation_registry_ref": {
+          "type": "string",
+          "pattern": "^https://github[.]com/samuel-santos-engineer/AIQuantTradingResearch/issues/[0-9]+$"
+        }
+      }
     }
   },
   "allOf": [
     {
       "if": {
+        "required": [
+          "execution"
+        ],
         "properties": {
           "execution": {
+            "required": [
+              "mode"
+            ],
             "properties": {
               "mode": {
                 "const": "synthetic-patch"
@@ -253,6 +333,9 @@
       "then": {
         "properties": {
           "evidence": {
+            "required": [
+              "required_artifacts"
+            ],
             "properties": {
               "required_artifacts": {
                 "contains": {
@@ -262,7 +345,26 @@
             }
           }
         }
+      },
+      "else": {
+        "properties": {
+          "evidence": {
+            "required": [
+              "required_artifacts"
+            ],
+            "properties": {
+              "required_artifacts": {
+                "not": {
+                  "contains": {
+                    "const": "changes.patch"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
-  ]
+  ],
+  "$comment": "RFC 8785 grant canonicalization, owner identity, revocation, expiry, replay, path containment and command registry enforcement are external requirements, not expressible as JSON Schema. Positive/negative metaschema validation is pending independent authorization."
 }
