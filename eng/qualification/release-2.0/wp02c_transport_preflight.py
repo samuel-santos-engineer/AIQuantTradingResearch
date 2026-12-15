@@ -281,7 +281,7 @@ def _new_cleanup_state():
 def _cleanup_owned(runner, engine, name, token, cutoffs, cleanup_state,
                    *, require_watchdog_kill=False):
     now = time.monotonic()
-    native_stopped = cleanup_state["nativeStop"] in ("confirmed", "confirmed-late")
+    native_stopped = cleanup_state["nativeStop"] == "confirmed"
     safe_remove_phase = (cleanup_state["containerId"] is not None
                          and (native_stopped or cleanup_state["nativeStop"] == "not-needed"))
     if safe_remove_phase:
@@ -343,7 +343,7 @@ def _cleanup_owned(runner, engine, name, token, cutoffs, cleanup_state,
 
     now = time.monotonic()
     if state.get("Running") is True:
-        if cleanup_state["nativeStop"] in ("confirmed", "confirmed-late"):
+        if cleanup_state["nativeStop"] == "confirmed":
             cleanup_state["cleanupPhase"] = "removal"
             cleanup_state["cleanupCutoff"] = "removal"
             cleanup_state["removal"] = "unconfirmed"
@@ -388,18 +388,33 @@ def _cleanup_owned(runner, engine, name, token, cutoffs, cleanup_state,
             cleanup_state["removal"] = "unconfirmed"
             return cleanup_state
     elif state.get("Status") == "exited" and state.get("Running") is False:
-        if cleanup_state["nativeStop"] not in ("confirmed", "confirmed-late"):
+        if cleanup_state["nativeStop"] != "confirmed":
             late_confirmation = now >= cutoffs["stopConfirm"]
             cleanup_state["cleanupPhase"] = "removal" if late_confirmation else "stop-confirm"
             cleanup_state["cleanupCutoff"] = "removal" if late_confirmation else "stopConfirm"
-            try:
-                exit_deadline = cutoffs["removal"] if late_confirmation else cutoffs["stopConfirm"]
-                state = runner._native_exit(engine, container_id, exit_deadline)
-                cleanup_state["nativeStop"] = "confirmed-late" if late_confirmation else "confirmed"
-            except BaseException:
+            if late_confirmation:
+                safe_late_remove = (
+                    state.get("Status") == "exited"
+                    and state.get("Running") is False
+                    and state.get("Restarting") is False
+                    and state.get("Paused") is False
+                    and type(state.get("ExitCode")) is int
+                    and type(state.get("OOMKilled")) is bool
+                    and type(state.get("Error")) is str
+                )
+                if not safe_late_remove:
+                    cleanup_state["nativeStop"] = "unconfirmed"
+                    cleanup_state["removal"] = "unconfirmed"
+                    return cleanup_state
                 cleanup_state["nativeStop"] = "unconfirmed"
-                cleanup_state["removal"] = "unconfirmed"
-                return cleanup_state
+            else:
+                try:
+                    state = runner._native_exit(engine, container_id, cutoffs["stopConfirm"])
+                    cleanup_state["nativeStop"] = "confirmed"
+                except BaseException:
+                    cleanup_state["nativeStop"] = "unconfirmed"
+                    cleanup_state["removal"] = "unconfirmed"
+                    return cleanup_state
     elif state.get("Status") == "created" and state.get("Running") is False:
         cleanup_state["nativeStop"] = "not-needed"
         cleanup_state["cleanupPhase"] = "removal"
@@ -414,7 +429,7 @@ def _cleanup_owned(runner, engine, name, token, cutoffs, cleanup_state,
         if (cleanup_state["nativeStop"] == "confirmed" and state.get("ExitCode") == 137
                 and clean_stop and cleanup_state["watchdogKillIssued"] is True):
             cleanup_state["watchdogCriterion"] = "met"
-        elif cleanup_state["nativeStop"] == "confirmed-late":
+        elif cleanup_state["nativeStop"] == "unconfirmed":
             cleanup_state["watchdogCriterion"] = "unconfirmed"
         else:
             cleanup_state["watchdogCriterion"] = "failed"
@@ -617,7 +632,7 @@ def _valid_watchdog_report(payload):
         duplicate_keys = marker
     allowed = {
         "ownership": {"not-applicable", "not-observed", "verified", "unconfirmed"},
-        "nativeStop": {"not-applicable", "not-needed", "confirmed", "confirmed-late", "unconfirmed"},
+        "nativeStop": {"not-applicable", "not-needed", "confirmed", "unconfirmed"},
         "removal": {"not-applicable", "not-yet-observed",
                     "indeterminate-at-removal-cutoff", "absence-verified",
                     "removed-and-verified", "unconfirmed"},
@@ -677,6 +692,7 @@ def _finish_watchdog(pid, command_fd, status_fd, message, report_cutoff,
         "cleanupPhase": "not-started",
         "cleanupCutoff": "none",
         "watchdogOutcome": "failed",
+        "reportAdmission": "unread",
         "childQuiescence": "unconfirmed",
     }
     command_open = command_fd is not None
@@ -701,9 +717,17 @@ def _finish_watchdog(pid, command_fd, status_fd, message, report_cutoff,
         )
         if readable:
             payload = os.read(status_fd, _WATCHDOG_REPORT_LIMIT + 1)
+            received_at = time.monotonic()
             parsed = _valid_watchdog_report(payload)
             if parsed is not None:
                 report.update(parsed)
+                if received_at < report_cutoff:
+                    report["reportAdmission"] = "timely"
+                else:
+                    report["reportAdmission"] = "late"
+                    report["watchdogOutcome"] = "failed"
+            else:
+                report["reportAdmission"] = "malformed"
         if status_open:
             try:
                 os.close(status_fd)
@@ -831,6 +855,7 @@ def _fixture(runner, args):
         "cleanupPhase": "not-started",
         "cleanupCutoff": "none",
         "watchdogOutcome": "failed",
+        "reportAdmission": "unread",
         "childQuiescence": "unconfirmed",
     }
     parent_native_exit = {
@@ -918,6 +943,7 @@ def _fixture(runner, args):
                  and watchdog_report["cleanupPhase"] == "removal"
                  and watchdog_report["cleanupCutoff"] == "removal"
                  and watchdog_report["watchdogOutcome"] == "parent-cleanup-verified"
+                 and watchdog_report["reportAdmission"] == "timely"
                  and watchdog_report["childQuiescence"] == "reaped")
         return {"scenario": args.scenario, "passed": True, "archiveGets": 2,
                 "ackPutConfirmed": ack_put_confirmed, "expectedExitConfirmed": True,
@@ -931,6 +957,7 @@ def _fixture(runner, args):
                 "cleanupPhase": watchdog_report["cleanupPhase"],
                 "cleanupCutoff": watchdog_report["cleanupCutoff"],
                 "watchdogOutcome": watchdog_report["watchdogOutcome"],
+                "reportAdmission": watchdog_report["reportAdmission"],
                 "childQuiescence": watchdog_report["childQuiescence"],
                 "inventedBytesOnly": True}
     except BaseException:
@@ -1025,6 +1052,7 @@ def main(argv=None):
             "cleanupCutoff": cleanup.get("cleanupCutoff", "none"),
             "parentNativeExit": error.parent_native_exit,
             "watchdogOutcome": watchdog.get("watchdogOutcome", "failed"),
+            "reportAdmission": watchdog.get("reportAdmission", "unread"),
             "childQuiescence": watchdog.get("childQuiescence", "unconfirmed"),
         }, sort_keys=True, separators=(",", ":")) + "\n")
         return 1
