@@ -15,6 +15,12 @@ PATCH_NAME = "changes.patch"
 READ_ONLY_ARTIFACTS = (RECEIPT_NAME, VALIDATION_NAME, MANIFEST_NAME)
 SYNTHETIC_PATCH_ARTIFACTS = READ_ONLY_ARTIFACTS + (PATCH_NAME,)
 _HEX = frozenset("0123456789abcdef")
+# Fixed reason codes only: never accept caller-authored diagnostics or secrets.
+_INCOMPLETE_REASONS = frozenset((
+    "missing-artifacts", "execution-failed", "execution-timed-out",
+    "execution-cancelled", "execution-blocked", "validation-incomplete",
+    "artifact-unavailable",
+))
 
 
 @dataclass(frozen=True)
@@ -68,6 +74,11 @@ def inspect_manifest(value: object) -> ManifestInspection:
     allowed = tuple(name for name in required if name != MANIFEST_NAME)
     artifacts = value.artifacts
     missing = value.missing_artifacts
+    # A manifest must not hash itself. Its absence can only be *reported*;
+    # actual presence and artifact bytes require independent verification.
+    declared_names = {item.name for item in artifacts} if type(artifacts) is tuple and all(type(item) is ArtifactDeclaration and type(item.name) is str for item in artifacts) else set()
+    missing_names = set(missing) if type(missing) is tuple and all(type(name) is str for name in missing) else set()
+    expected_missing = set(allowed) - declared_names
     bounded = (
         value.manifest_version == "1"
         and type(value.task_id) is str
@@ -95,17 +106,21 @@ def inspect_manifest(value: object) -> ManifestInspection:
             and _sha256_shape(item.sha256)
             for item in artifacts
         )
-        and len({item.name for item in artifacts}) == len(artifacts)
+        and len(declared_names) == len(artifacts)
         and type(value.incomplete) is bool
         and type(missing) is tuple
         and len(missing) <= len(required)
         and all(type(name) is str and name in required for name in missing)
         and len(set(missing)) == len(missing)
-        and not (set(missing) & {item.name for item in artifacts})
+        and not (missing_names & declared_names)
+        and missing_names - {MANIFEST_NAME} == expected_missing
         and type(value.incomplete_reason) is str
-        and len(value.incomplete_reason) <= 240
-        and (value.incomplete or not missing)
-        and (not value.incomplete or bool(value.incomplete_reason))
-        and (value.incomplete or not value.incomplete_reason)
+        and (
+            (not value.incomplete and not missing_names
+             and declared_names == set(allowed)
+             and value.incomplete_reason == "")
+            or (value.incomplete and bool(missing_names)
+                and value.incomplete_reason in _INCOMPLETE_REASONS)
+        )
     )
     return ManifestInspection(declarations_bounded=bounded)
