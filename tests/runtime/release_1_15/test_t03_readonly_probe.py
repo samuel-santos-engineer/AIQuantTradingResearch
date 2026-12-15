@@ -121,18 +121,15 @@ def fixture(inputs, trust, name, version, variant=None):
     baseline = csv_bytes(rows)
     delivered_csv = baseline
     sql_path = target / "projection.sqlite"
-    if variant == "broken-sqlite":
-        sql_path.write_bytes(b"not a SQLite database")
-    else:
-        with contextlib.closing(sqlite3.connect(sql_path)) as connection:
-            require(connection.execute("PRAGMA journal_mode=MEMORY").fetchone() == ("memory",), "export journal")
-            connection.execute("PRAGMA page_size=4096")
-            require(connection.execute("PRAGMA max_page_count=32").fetchone() == (32,), "export page cap")
-            connection.execute(TABLE)
-            if variant == "sqlite-schema":
-                connection.execute("CREATE TABLE unexpected(value TEXT)")
-            connection.executemany("INSERT INTO projection VALUES(?,?,?,?,?,?,?)", rows)
-            connection.commit()
+    with contextlib.closing(sqlite3.connect(sql_path)) as connection:
+        require(connection.execute("PRAGMA journal_mode=MEMORY").fetchone() == ("memory",), "export journal")
+        connection.execute("PRAGMA page_size=4096")
+        require(connection.execute("PRAGMA max_page_count=32").fetchone() == (32,), "export page cap")
+        connection.execute(TABLE)
+        if variant == "sqlite-schema":
+            connection.execute("CREATE TABLE unexpected(value TEXT)")
+        connection.executemany("INSERT INTO projection VALUES(?,?,?,?,?,?,?)", rows)
+        connection.commit()
     if variant == "sidecar":
         (target / "projection.sqlite-wal").write_bytes(b"deliberate rejection fixture")
     if variant == "row-decimal":
@@ -182,7 +179,8 @@ def prepare(root, timeout):
     inputs.mkdir()
     trust.mkdir()
     definitions = [
-        ("v1", 1, None), ("v2", 2, None), ("fallback", 1, "broken-sqlite"),
+        ("v1", 1, None), ("v2", 2, None), ("fallback", 1, None),
+        ("query-only-setup", 2, None), ("query-only-readback", 2, None),
         ("replaced", 2, "replaced"), ("manifest-schema", 2, "manifest-schema"),
         ("provenance", 2, "provenance"), ("traversal", 2, "traversal"),
         ("size", 2, "size"), ("manifest-size", 2, "oversized-manifest"),
@@ -601,21 +599,35 @@ def cases(server, suite_start):
             require(reply["version"] == 1, "partial activation")
         for symbol in SYMBOLS:
             success(service.query(symbol, csv_responses[symbol][0]), symbol, 1, "csv", kind="unchanged")
-        service.activate("fallback", "auto", backend="csv", reason="SQLITE_QUERY")
+        fallback = service.activate("fallback", "auto", backend="csv", reason="SQLITE_QUERY")
+        validated_at = fallback["validatedAt"]
+        require(validated_at is not None and [attempt["name"] for attempt in fallback["attempts"]] == list(NAMES),
+                "positive fallback must independently transfer CSV after the SQLite query failure")
         for symbol in SYMBOLS:
             success(service.query(symbol), symbol, 1, "csv")
         reply = service.activate("csv-fail", "csv", result="stale", reason="DELIVERY")
         retry_records(server, reply, "csv-fail", ["transport", "transport"], "projection.csv")
+        require(reply["validatedAt"] == validated_at, "delivery failure changed original validation time")
         for symbol in SYMBOLS:
             success(service.query(symbol), symbol, 1, "csv", activation="stale")
-        require((INPUTS / "sidecar/projection.csv").read_bytes() == (INPUTS / "v2/projection.csv").read_bytes(),
-                "sidecar fixture must carry the valid v2 CSV")
-        reply = service.activate("sidecar", "auto", result="rejected", reason="SQLITE_SIDECAR")
-        require(reply["version"] == 1 and [attempt["name"] for attempt in reply["attempts"]] ==
-                ["manifest.json", "projection.sqlite"], "sidecar activated or attempted CSV fallback")
-        for symbol in SYMBOLS:
-            full = success(service.query(symbol), symbol, 1, "csv", activation="stale")
-            success(service.query(symbol, full["identity"]), symbol, 1, "csv", kind="unchanged", activation="stale")
+
+        canonical_csv = (INPUTS / "v2/projection.csv").read_bytes()
+        for fixture_id, reason in [
+            ("sidecar", "SQLITE_SIDECAR"),
+            ("query-only-setup", "SQLITE_QUERY_ONLY"),
+            ("query-only-readback", "SQLITE_QUERY_ONLY"),
+        ]:
+            require((INPUTS / fixture_id / "projection.csv").read_bytes() == canonical_csv,
+                    "isolation rejection fixture must carry the valid v2 CSV")
+            reply = service.activate(fixture_id, "auto", result="rejected", reason=reason)
+            attempted = [attempt["name"] for attempt in reply["attempts"]]
+            require(attempted == ["manifest.json", "projection.sqlite"]
+                    and server.calls.get((fixture_id, "projection.csv"), 0) == 0, "isolation failure attempted CSV fallback")
+            require(reply["version"] == 1 and reply["validatedAt"] == validated_at,
+                    "isolation failure changed the prior version or original validation time")
+            for symbol in SYMBOLS:
+                full = success(service.query(symbol), symbol, 1, "csv", activation="stale")
+                success(service.query(symbol, full["identity"]), symbol, 1, "csv", kind="unchanged", activation="stale")
         switch_started = time.monotonic()
         service.send("recover auto")
         try:

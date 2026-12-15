@@ -55,6 +55,7 @@ internal static class Probe
     private sealed record Row(string Instrument, string Time, DateTimeOffset OpenAt,
         string Open, string High, string Low, string Close, string? Volume);
     private sealed class Rejected(string code) : Exception { public string Code { get; } = code; }
+    private enum SqliteFault { None, QueryOnlySetup, QueryOnlyReadback, ProjectionRead }
 
     public static async Task<int> Main(string[] args)
     {
@@ -189,7 +190,7 @@ internal static class Probe
             if (entered) Gate.Release();
         }
         Report(new { stage = "activation", id, result, reason, backend = result == "ready" ? selected : null,
-            version = active?.Manifest.Version, wallMs = timer.Elapsed.TotalMilliseconds, attempts });
+            version = active?.Manifest.Version, validatedAt = active?.Validated, wallMs = timer.Elapsed.TotalMilliseconds, attempts });
     }
 
     private static Manifest ParseManifest(byte[] bytes)
@@ -236,7 +237,15 @@ internal static class Probe
         RequireInputMount();
         Require(new DirectoryInfo(Path.GetDirectoryName(mounted)!).LinkTarget is null, "ARTIFACT_PATH");
         VerifyArtifact(mounted, artifact, token);
-        _ = ReadProjection(mounted, backend, manifest, token);
+        // These pinned fixture names exercise native failures during harness activation.
+        var fault = id switch
+        {
+            "query-only-setup" => SqliteFault.QueryOnlySetup,
+            "query-only-readback" => SqliteFault.QueryOnlyReadback,
+            "fallback" => SqliteFault.ProjectionRead,
+            _ => SqliteFault.None
+        };
+        _ = ReadProjection(mounted, backend, manifest, token, fault);
         File.Delete(downloaded);
     }
 
@@ -414,7 +423,8 @@ internal static class Probe
     private static void VerifyHash(byte[] bytes, string hex, string reason) =>
         Require(CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(hex)), reason);
 
-    private static List<Row> ReadProjection(string path, string backend, Manifest manifest, CancellationToken token)
+    private static List<Row> ReadProjection(string path, string backend, Manifest manifest, CancellationToken token,
+        SqliteFault fault = SqliteFault.None)
     {
         List<string?[]> values;
         if (backend == "csv")
@@ -432,17 +442,22 @@ internal static class Probe
         else
         {
             RequireNoSidecars(path);
-            using (var db = new Sqlite(path, token))
+            try
             {
-                db.Execute("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA query_only=ON");
-                Require(db.Read("PRAGMA query_only", 1, 1)[0][0] == "1", "SQLITE_QUERY_ONLY");
-                var schema = db.Read("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name <> 'sqlite_autoindex_projection_1'", 4, 1);
+                using var db = new Sqlite(path, token, fault);
+                db.RequireQueryOnly();
+                var schema = db.Read("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name <> 'sqlite_autoindex_projection_1'",
+                    4, 1, "SQLITE_SCHEMA");
                 Require(schema.Count == 1 && schema[0].SequenceEqual(new[] { "table", "projection", "projection", Table }), "SQLITE_SCHEMA");
                 Require(db.TryExecute("CREATE TABLE forbidden (value TEXT)") == 8, "SQLITE_WRITE");
                 values = db.Read("SELECT instrument,time,open,high,low,close,volume FROM projection ORDER BY instrument COLLATE BINARY, time COLLATE BINARY LIMIT 241",
-                    7, 2 * RowLimit, strictText: true);
+                    7, 2 * RowLimit, "SQLITE_QUERY", strictText: true);
             }
-            RequireNoSidecars(path);
+            finally
+            {
+                // Check for sidecars even when a native query fails.
+                RequireNoSidecars(path);
+            }
         }
 
         var rows = new List<Row>();
@@ -751,8 +766,9 @@ internal static class Probe
         private IntPtr db;
         private readonly CancellationToken token;
         private readonly Progress progress;
+        private readonly Authorizer? authorizer;
 
-        public Sqlite(string path, CancellationToken cancellation)
+        public Sqlite(string path, CancellationToken cancellation, SqliteFault fault)
         {
             token = cancellation;
             progress = _ => token.IsCancellationRequested ? 1 : 0;
@@ -764,9 +780,52 @@ internal static class Probe
                 throw new Rejected("SQLITE_OPEN");
             }
             sqlite3_progress_handler(db, 100, progress, IntPtr.Zero);
+            if (fault != SqliteFault.None)
+            {
+                authorizer = (_, action, name, arg, _, _) => AuthorizeFixture(fault, action, name, arg);
+                if (sqlite3_set_authorizer(db, authorizer, IntPtr.Zero) != 0)
+                {
+                    Dispose();
+                    throw new Rejected("SQLITE_AUTHORIZER");
+                }
+            }
         }
 
-        public void Execute(string sql) => Check(TryExecute(sql));
+        private static int AuthorizeFixture(SqliteFault fault, int action, IntPtr name, IntPtr arg)
+        {
+            const int pragma = 19; // SQLITE_PRAGMA
+            const int read = 20;   // SQLITE_READ
+            const int deny = 1;    // SQLITE_DENY
+            if (action == pragma && Marshal.PtrToStringUTF8(name) == "query_only")
+            {
+                if (fault == SqliteFault.QueryOnlySetup && arg != IntPtr.Zero ||
+                    fault == SqliteFault.QueryOnlyReadback && arg == IntPtr.Zero)
+                    return deny;
+            }
+            if (fault == SqliteFault.ProjectionRead && action == read && Marshal.PtrToStringUTF8(name) == "projection")
+                return deny;
+            return 0;
+        }
+
+        public void RequireQueryOnly()
+        {
+            const string failure = "SQLITE_QUERY_ONLY";
+            Check(TryExecute("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA query_only=ON"), failure);
+            var rc = sqlite3_prepare_v2(db, "PRAGMA query_only", -1, out var stmt, IntPtr.Zero);
+            try
+            {
+                Check(rc, failure);
+                rc = sqlite3_step(stmt);
+                token.ThrowIfCancellationRequested();
+                Require(rc == 100 && sqlite3_column_count(stmt) == 1 && sqlite3_column_type(stmt, 0) == 1 &&
+                    sqlite3_column_int64(stmt, 0) == 1, failure);
+                rc = sqlite3_step(stmt);
+                token.ThrowIfCancellationRequested();
+                Require(rc == 101, failure);
+            }
+            finally { if (stmt != IntPtr.Zero) _ = sqlite3_finalize(stmt); }
+        }
+
         public int TryExecute(string sql)
         {
             token.ThrowIfCancellationRequested();
@@ -775,13 +834,13 @@ internal static class Probe
             return result;
         }
 
-        public List<string?[]> Read(string sql, int columns, int limit, bool strictText = false)
+        public List<string?[]> Read(string sql, int columns, int limit, string nativeFailure, bool strictText = false)
         {
             var rows = new List<string?[]>();
             var rc = sqlite3_prepare_v2(db, sql, -1, out var stmt, IntPtr.Zero);
             try
             {
-                Check(rc);
+                Check(rc, nativeFailure);
                 Require(sqlite3_column_count(stmt) == columns, "SQLITE_SCHEMA");
                 while ((rc = sqlite3_step(stmt)) == 100)
                 {
@@ -802,16 +861,16 @@ internal static class Probe
                     }
                     rows.Add(row);
                 }
-                Check(rc == 101 ? 0 : rc);
+                Check(rc == 101 ? 0 : rc, nativeFailure);
                 return rows;
             }
             finally { if (stmt != IntPtr.Zero) _ = sqlite3_finalize(stmt); }
         }
 
-        private void Check(int rc)
+        private void Check(int rc, string failure)
         {
             token.ThrowIfCancellationRequested();
-            Require(rc == 0, "SQLITE_QUERY");
+            Require(rc == 0, failure);
         }
 
         public void Dispose()
@@ -819,16 +878,21 @@ internal static class Probe
             if (db != IntPtr.Zero) _ = sqlite3_close_v2(db);
             db = IntPtr.Zero;
             GC.KeepAlive(progress);
+            GC.KeepAlive(authorizer);
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int Progress(IntPtr arg);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int Authorizer(IntPtr context, int action, IntPtr name, IntPtr arg, IntPtr database, IntPtr source);
         [DllImport("libsqlite3.so.0")]
         private static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string name, out IntPtr db, int flags, IntPtr vfs);
         [DllImport("libsqlite3.so.0")]
         private static extern int sqlite3_db_readonly(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
         [DllImport("libsqlite3.so.0")]
         private static extern void sqlite3_progress_handler(IntPtr db, int steps, Progress progress, IntPtr arg);
+        [DllImport("libsqlite3.so.0")]
+        private static extern int sqlite3_set_authorizer(IntPtr db, Authorizer authorize, IntPtr context);
         [DllImport("libsqlite3.so.0")]
         private static extern int sqlite3_exec(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, IntPtr callback, IntPtr arg, IntPtr error);
         [DllImport("libsqlite3.so.0")]
@@ -839,6 +903,8 @@ internal static class Probe
         private static extern int sqlite3_step(IntPtr stmt);
         [DllImport("libsqlite3.so.0")]
         private static extern int sqlite3_column_type(IntPtr stmt, int column);
+        [DllImport("libsqlite3.so.0")]
+        private static extern long sqlite3_column_int64(IntPtr stmt, int column);
         [DllImport("libsqlite3.so.0")]
         private static extern IntPtr sqlite3_column_text(IntPtr stmt, int column);
         [DllImport("libsqlite3.so.0")]
