@@ -1,0 +1,75 @@
+name: R1.15 T03 runner readiness (inspection only)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: r115-t03-runner-readiness
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect hosted runner prerequisites (read-only)
+        shell: bash
+        env:
+          EXPECTED_RUNNER_OS: Linux
+          EXPECTED_RUNNER_ARCH: X64
+        run: |
+          set -uo pipefail
+          failures=0
+          unverified=0
+          checks=0
+
+          check() {
+            local label="$1" command="$2" mandatory="$3" output rc status
+            output="$(bash --noprofile --norc -c "$command" 2>&1)"
+            rc=$?
+            checks=$((checks + 1))
+            if (( rc == 0 )); then
+              status=PASS
+            elif (( rc == 127 || rc == 126 )); then
+              status="NOT VERIFIED"
+              unverified=$((unverified + 1))
+              if [[ "$mandatory" == yes ]]; then
+                failures=$((failures + 1))
+              fi
+            else
+              status=FAIL
+              if [[ "$mandatory" == yes ]]; then
+                failures=$((failures + 1))
+              fi
+            fi
+            printf '%s | exit=%d | %s | command=%s\n' "$label" "$rc" "$status" "$command"
+            # Avoid printing arbitrary daemon/host output into public logs.
+          }
+
+          printf 'R1.15 GH02 read-only runner inspection\n'
+          printf 'runner.os=%s runner.arch=%s runner.name=%s\n' \
+            "${RUNNER_OS:-unset}" "${RUNNER_ARCH:-unset}" "${RUNNER_NAME:-unset}"
+          check 'Linux kernel' 'test "$(uname -s)" = Linux' yes
+          check 'Native x86-64' 'test "$(uname -m)" = x86_64' yes
+          check 'Hosted runner identity' 'test "${RUNNER_OS:-}" = Linux && test "${RUNNER_ARCH:-}" = X64 && test "${RUNNER_ENVIRONMENT:-}" = github-hosted' yes
+          check 'Docker CLI' 'command -v docker >/dev/null' yes
+          check 'Docker socket exists' 'test -S /var/run/docker.sock' yes
+          check 'Docker local daemon' 'docker --host unix:///var/run/docker.sock info --format "{{.ServerVersion}}" >/dev/null' yes
+          check 'cgroup v2' 'test -f /sys/fs/cgroup/cgroup.controllers && test -f /sys/fs/cgroup/cgroup.subtree_control' yes
+          check 'CPU controller' 'grep -qw cpu /sys/fs/cgroup/cgroup.controllers && test -r /sys/fs/cgroup/cpu.max && test -r /sys/fs/cgroup/cpu.stat' yes
+          check 'Memory controller' 'grep -qw memory /sys/fs/cgroup/cgroup.controllers && test -r /sys/fs/cgroup/memory.max && test -r /sys/fs/cgroup/memory.current' yes
+          check 'Swap interface' 'test -r /sys/fs/cgroup/memory.swap.max && test -r /sys/fs/cgroup/memory.swap.current' yes
+          check 'Peak-memory interface' 'test -r /sys/fs/cgroup/memory.peak' yes
+          check 'CPU inventory' 'test -r /proc/cpuinfo && command -v nproc >/dev/null && test "$(nproc)" -ge 1' yes
+          check 'Memory and swap inventory' 'test -r /proc/meminfo && grep -q "^MemTotal:" /proc/meminfo && grep -q "^SwapTotal:" /proc/meminfo' yes
+          check 'Python 3' 'command -v python3 >/dev/null && python3 --version >/dev/null' yes
+          check 'OpenSSL' 'command -v openssl >/dev/null && openssl version >/dev/null' yes
+          printf 'TOTAL checks=%d mandatory_failures=%d not_verified=%d\n' \
+            "$checks" "$failures" "$unverified"
+          if (( failures != 0 )); then
+            printf 'OVERALL=FAIL (fail closed; T03 harness not authorized or invoked)\n'
+            exit 1
+          fi
+          printf 'OVERALL=PASS (capability inspection only; not T03 qualification)\n'
