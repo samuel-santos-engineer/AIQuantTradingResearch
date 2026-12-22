@@ -60,11 +60,210 @@ jobs:
           check 'Docker CLI' 'command -v docker >/dev/null' yes
           check 'Docker socket exists' 'test -S /var/run/docker.sock' yes
           check 'Docker local daemon' 'docker --host unix:///var/run/docker.sock info --format "{{.ServerVersion}}" >/dev/null' yes
-          check 'cgroup v2' 'test -f /sys/fs/cgroup/cgroup.controllers && test -f /sys/fs/cgroup/cgroup.subtree_control' yes
-          check 'CPU controller' 'grep -qw cpu /sys/fs/cgroup/cgroup.controllers && test -r /sys/fs/cgroup/cpu.max && test -r /sys/fs/cgroup/cpu.stat' yes
-          check 'Memory controller' 'grep -qw memory /sys/fs/cgroup/cgroup.controllers && test -r /sys/fs/cgroup/memory.max && test -r /sys/fs/cgroup/memory.current' yes
-          check 'Swap interface' 'test -r /sys/fs/cgroup/memory.swap.max && test -r /sys/fs/cgroup/memory.swap.current' yes
-          check 'Peak-memory interface' 'test -r /sys/fs/cgroup/memory.peak' yes
+          # Inspect the mapped process cgroup, not unconditionally the mount root.
+          # Status 3 is root-location evidence only, never a mandatory PASS.
+          if cgroup_output="$(python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+          
+          ROOT = '/sys/fs/cgroup'
+          results = []
+          
+          
+          def record(label, status, detail=''):
+              code = {'PASS': 0, 'FAIL': 1, 'NOT VERIFIED': 2, 'ROOT SCOPE': 3}[status]
+              results.append((label, code, 'nonmandatory_leaf' not in detail))
+              print(f'CGROUP {label} | exit={code} | {status}' + (f' | {detail}' if detail else ''))
+          
+          
+          def decode_path(raw):
+              if re.search(r'\\(?![0-7]{3})', raw):
+                  raise ValueError('invalid_mount_escape')
+              value = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), raw)
+              if not value.startswith('/') or any(p in ('.', '..') for p in value.split('/')) or os.path.normpath(value) != value:
+                  raise ValueError('invalid_path')
+              return value
+          
+          
+          def read(path):
+              with open(path, encoding='utf-8') as stream:
+                  return stream.read().strip()
+          
+          
+          def tokens(path):
+              return set(read(path).split())
+          
+          
+          def assess_file(label, path, parser, root_scope=False):
+              try:
+                  value = parser(read(path))
+                  record(label, 'PASS', f'value={value}')
+              except OSError:
+                  record(label, 'ROOT SCOPE' if root_scope else 'NOT VERIFIED', 'unreadable_or_absent')
+              except (ValueError, UnicodeError, IndexError):
+                  record(label, 'FAIL', 'invalid_value')
+          
+          
+          def nonnegative(s):
+              if not re.fullmatch(r'[0-9]+', s):
+                  raise ValueError('not_integer')
+              return str(int(s))
+          
+          
+          def limit(s):
+              return 'max' if s == 'max' else nonnegative(s)
+          
+          
+          def cpu_max(s):
+              fields = s.split()
+              if len(fields) != 2 or not re.fullmatch(r'[0-9]+', fields[1]) or int(fields[1]) < 1:
+                  raise ValueError('invalid_cpu_max')
+              return f'{limit(fields[0])}/{int(fields[1])}'
+          
+          
+          def cpu_usage(s):
+              matches = [line.split() for line in s.splitlines() if line.split()[:1] == ['usage_usec']]
+              if len(matches) != 1 or len(matches[0]) != 2:
+                  raise ValueError('invalid_cpu_stat')
+              return nonnegative(matches[0][1])
+          
+          
+          def topology():
+              try:
+                  entries = []
+                  for line in read('/proc/self/mountinfo').splitlines():
+                      left, sep, right = line.partition(' - ')
+                      if not sep:
+                          raise ValueError('bad_mountinfo')
+                      fields, post = left.split(), right.split()
+                      if len(fields) < 6 or len(post) < 3:
+                          raise ValueError('bad_mountinfo')
+                      if post[0] == 'cgroup2':
+                          root, mount = decode_path(fields[3]), decode_path(fields[4])
+                          if mount == ROOT:
+                              entries.append((root, mount))
+                  if len(entries) != 1:
+                      raise ValueError('missing_or_ambiguous_cgroup2_mount')
+                  hierarchy, mount = entries[0]
+                  unified = []
+                  for line in read('/proc/self/cgroup').splitlines():
+                      fields = line.split(':', 2)
+                      if len(fields) != 3:
+                          raise ValueError('bad_proc_cgroup')
+                      if fields[:2] == ['0', '']:
+                          unified.append(decode_path(fields[2]))
+                  if len(unified) != 1:
+                      raise ValueError('missing_or_ambiguous_unified_path')
+                  process = unified[0]
+                  if hierarchy == '/':
+                      relative = process.lstrip('/')
+                  elif process == hierarchy or process.startswith(hierarchy + '/'):
+                      relative = process[len(hierarchy):].lstrip('/')
+                  else:
+                      raise ValueError('namespace_relative_mapping_ambiguous')
+                  target = os.path.normpath(os.path.join(mount, relative))
+                  if os.path.commonpath((ROOT, target)) != ROOT or os.path.realpath(target) != target:
+                      raise ValueError('cgroup_containment_or_symlink')
+                  record('topology', 'PASS', f'process_at_mount_root={int(relative == "")} mount_root_slash={int(hierarchy == "/")}')
+                  return target, relative == ''
+              except (OSError, ValueError, UnicodeError):
+                  record('topology', 'NOT VERIFIED', 'mapping_missing_invalid_or_ambiguous')
+                  return None, False
+          
+          
+          def inspect():
+              path, process_at_mount_root = topology()
+              if path is None:
+                  return
+              ancestors = [ROOT]
+              relative = os.path.relpath(path, ROOT)
+              if relative != '.':
+                  current = ROOT
+                  for part in relative.split(os.sep):
+                      current = os.path.join(current, part)
+                      ancestors.append(current)
+              for i, directory in enumerate(ancestors):
+                  for control in ('cpu', 'memory'):
+                      for label, file in (('available', 'cgroup.controllers'), ('enabled_for_children', 'cgroup.subtree_control')):
+                          if label == 'enabled_for_children' and i == len(ancestors) - 1:
+                              try:
+                                  values = tokens(os.path.join(directory, file))
+                                  record(f'level{i}.{control}.{label}_diagnostic', 'PASS' if control in values else 'ROOT SCOPE', 'nonmandatory_leaf')
+                              except OSError:
+                                  record(f'level{i}.{control}.{label}_diagnostic', 'NOT VERIFIED', 'nonmandatory_leaf')
+                              continue
+                          try:
+                              values = tokens(os.path.join(directory, file))
+                              record(f'level{i}.{control}.{label}', 'PASS' if control in values else 'FAIL')
+                          except OSError:
+                              record(f'level{i}.{control}.{label}', 'NOT VERIFIED')
+                  if i > 0:
+                      for control in ('cpu', 'memory'):
+                          try:
+                              enabled = tokens(os.path.join(ancestors[i - 1], 'cgroup.subtree_control'))
+                              record(f'level{i}.{control}.parent_enablement', 'PASS' if control in enabled else 'FAIL')
+                          except OSError:
+                              record(f'level{i}.{control}.parent_enablement', 'NOT VERIFIED')
+              for name, parser in (
+                  ('cpu.max', cpu_max), ('cpu.stat.usage_usec', cpu_usage),
+                  ('memory.max', limit), ('memory.current', nonnegative),
+                  ('memory.swap.max', limit), ('memory.swap.current', nonnegative),
+                  ('memory.peak', nonnegative),
+              ):
+                  filename = 'cpu.stat' if name.startswith('cpu.stat.') else name
+                  assess_file(name, os.path.join(path, filename), parser, process_at_mount_root)
+              if process_at_mount_root:
+                  record('nonroot_resource_enforcement_evidence', 'NOT VERIFIED', 'process_at_mount_root')
+          
+          
+          def docker_metadata():
+              try:
+                  proc = subprocess.run(
+                      ['docker', '--host', 'unix:///var/run/docker.sock', 'info',
+                       '--format', '{{.CgroupVersion}}|{{.CgroupDriver}}'],
+                      text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                      timeout=8, check=False,
+                  )
+                  if proc.returncode:
+                      record('docker_cgroup_metadata', 'NOT VERIFIED', f'command_exit={proc.returncode}')
+                      return
+                  fields = proc.stdout.strip().split('|')
+                  if len(fields) != 2 or fields[0] != '2' or not fields[1]:
+                      record('docker_cgroup_metadata', 'FAIL', 'v2_or_driver_missing')
+                      return
+                  driver = fields[1] if fields[1] in ('systemd', 'cgroupfs') else 'other'
+                  record('docker_cgroup_metadata', 'PASS', f'version=2 driver={driver}')
+              except (OSError, subprocess.TimeoutExpired, UnicodeError):
+                  record('docker_cgroup_metadata', 'NOT VERIFIED', 'unavailable')
+          
+          
+          try:
+              inspect()
+              docker_metadata()
+          except Exception:
+              record('unexpected_diagnostic_error', 'NOT VERIFIED', 'sanitized_failure')
+          failed = sum(code != 0 and mandatory for _, code, mandatory in results)
+          print(f'CGROUP TOTAL predicates={len(results)} mandatory_unresolved={failed} container_enforcement=NOT_VERIFIED')
+          sys.exit(1 if failed else 0)
+          PY
+          )"; then
+            cgroup_rc=0
+          else
+            cgroup_rc=$?
+          fi
+          printf '%s\n' "$cgroup_output"
+          checks=$((checks + 1))
+          if (( cgroup_rc != 0 )); then
+            failures=$((failures + 1))
+            if (( cgroup_rc == 126 || cgroup_rc == 127 )); then
+              unverified=$((unverified + 1))
+            fi
+            printf 'Cgroup diagnostic | exit=%d | FAIL (mandatory evidence unresolved)\n' "$cgroup_rc"
+          else
+            printf 'Cgroup diagnostic | exit=0 | PASS (host/process interface only)\n'
+          fi
           check 'CPU inventory' 'test -r /proc/cpuinfo && command -v nproc >/dev/null && test "$(nproc)" -ge 1' yes
           check 'Memory and swap inventory' 'test -r /proc/meminfo && grep -q "^MemTotal:" /proc/meminfo && grep -q "^SwapTotal:" /proc/meminfo' yes
           check 'Python 3' 'command -v python3 >/dev/null && python3 --version >/dev/null' yes
