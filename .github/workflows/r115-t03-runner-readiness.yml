@@ -27,8 +27,11 @@ jobs:
 
           check() {
             local label="$1" command="$2" mandatory="$3" output rc status
-            output="$(bash --noprofile --norc -c "$command" 2>&1)"
-            rc=$?
+            if output="$(bash --noprofile --norc -c "$command" 2>&1)"; then
+              rc=0
+            else
+              rc=$?
+            fi
             checks=$((checks + 1))
             if (( rc == 0 )); then
               status=PASS
