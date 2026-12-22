@@ -234,7 +234,7 @@ jobs:
                       record('docker_cgroup_metadata', 'FAIL', 'v2_or_driver_missing')
                       return
                   driver = fields[1] if fields[1] in ('systemd', 'cgroupfs') else 'other'
-                  record('docker_cgroup_metadata', 'PASS', f'version=2 driver={driver}')
+                  record('docker_cgroup_metadata', 'PASS' if driver != 'other' else 'NOT VERIFIED', f'version=2 driver={driver}')
               except (OSError, subprocess.TimeoutExpired, UnicodeError):
                   record('docker_cgroup_metadata', 'NOT VERIFIED', 'unavailable')
 
@@ -244,9 +244,13 @@ jobs:
               docker_metadata()
           except Exception:
               record('unexpected_diagnostic_error', 'NOT VERIFIED', 'sanitized_failure')
-          failed = sum(code != 0 and mandatory for _, code, mandatory in results)
-          print(f'CGROUP TOTAL predicates={len(results)} mandatory_unresolved={failed} container_enforcement=NOT_VERIFIED')
-          sys.exit(1 if failed else 0)
+          # Each predicate contributes one mandatory PASS, FAIL or unknown unit.
+          # ROOT SCOPE is unknown, never PASS, and diagnostics remain nonmandatory.
+          mandatory_fail = sum(code == 1 and mandatory for _, code, mandatory in results)
+          mandatory_unknown = sum(code in (2, 3) and mandatory for _, code, mandatory in results)
+          mandatory_unresolved = mandatory_fail + mandatory_unknown
+          print(f'CGROUP TOTAL predicates={len(results)} mandatory_fail={mandatory_fail} mandatory_unknown={mandatory_unknown} mandatory_unresolved={mandatory_unresolved} container_enforcement=NOT_VERIFIED')
+          sys.exit(1 if mandatory_unresolved else 0)
           PY
           )"; then
             cgroup_rc=0
@@ -254,15 +258,48 @@ jobs:
             cgroup_rc=$?
           fi
           printf '%s\n' "$cgroup_output"
-          checks=$((checks + 1))
-          if (( cgroup_rc != 0 )); then
-            failures=$((failures + 1))
-            if (( cgroup_rc == 126 || cgroup_rc == 127 )); then
-              unverified=$((unverified + 1))
+          # checks counts invocations; cgroup totals count mandatory predicates.
+          # Do not use the diagnostic exit code as its FAIL/unknown tally.
+          cgroup_summary_count=0
+          cgroup_fail=0
+          cgroup_unknown=0
+          cgroup_unresolved=0
+          cgroup_predicates=0
+          cgroup_parse_ok=0
+          while IFS= read -r cgroup_line; do
+            if [[ "$cgroup_line" =~ ^CGROUP[[:space:]]TOTAL[[:space:]]predicates=([0-9]+)[[:space:]]mandatory_fail=([0-9]+)[[:space:]]mandatory_unknown=([0-9]+)[[:space:]]mandatory_unresolved=([0-9]+)[[:space:]]container_enforcement=NOT_VERIFIED$ ]]; then
+              cgroup_summary_count=$((cgroup_summary_count + 1))
+              cgroup_predicates="${BASH_REMATCH[1]}"
+              cgroup_fail="${BASH_REMATCH[2]}"
+              cgroup_unknown="${BASH_REMATCH[3]}"
+              cgroup_unresolved="${BASH_REMATCH[4]}"
             fi
-            printf 'Cgroup diagnostic | exit=%d | FAIL (mandatory evidence unresolved)\n' "$cgroup_rc"
+          done <<< "$cgroup_output"
+          if (( cgroup_summary_count == 1 )) &&
+             [[ "$cgroup_predicates" =~ ^(0|[1-9][0-9]*)$ &&
+                "$cgroup_fail" =~ ^(0|[1-9][0-9]*)$ &&
+                "$cgroup_unknown" =~ ^(0|[1-9][0-9]*)$ &&
+                "$cgroup_unresolved" =~ ^(0|[1-9][0-9]*)$ ]] &&
+             (( cgroup_predicates >= cgroup_unresolved &&
+                cgroup_unresolved == cgroup_fail + cgroup_unknown )) &&
+             { (( cgroup_rc == 0 && cgroup_unresolved == 0 )) ||
+               (( cgroup_rc == 1 && cgroup_unresolved > 0 )); }; then
+            cgroup_parse_ok=1
+          fi
+          checks=$((checks + 1))
+          if (( cgroup_parse_ok == 1 )); then
+            failures=$((failures + cgroup_unresolved))
+            unverified=$((unverified + cgroup_unknown))
+            if (( cgroup_unresolved == 0 )); then
+              printf 'Cgroup diagnostic | exit=0 | PASS (host/process interface only)\n'
+            else
+              printf 'Cgroup diagnostic | exit=%d | FAIL (mandatory fail=%d unknown=%d)\n' "$cgroup_rc" "$cgroup_fail" "$cgroup_unknown"
+            fi
           else
-            printf 'Cgroup diagnostic | exit=0 | PASS (host/process interface only)\n'
+            # Exit 126/127 is an invocation error, not a Python predicate code.
+            failures=$((failures + 1))
+            unverified=$((unverified + 1))
+            printf 'Cgroup diagnostic | exit=%d | NOT VERIFIED (invalid summary or invocation)\n' "$cgroup_rc"
           fi
           check 'CPU inventory' 'test -r /proc/cpuinfo && command -v nproc >/dev/null && test "$(nproc)" -ge 1' yes
           check 'Memory and swap inventory' 'test -r /proc/meminfo && grep -q "^MemTotal:" /proc/meminfo && grep -q "^SwapTotal:" /proc/meminfo' yes
