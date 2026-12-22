@@ -67,17 +67,17 @@ jobs:
           import re
           import subprocess
           import sys
-          
+
           ROOT = '/sys/fs/cgroup'
           results = []
-          
-          
+
+
           def record(label, status, detail=''):
               code = {'PASS': 0, 'FAIL': 1, 'NOT VERIFIED': 2, 'ROOT SCOPE': 3}[status]
               results.append((label, code, 'nonmandatory_leaf' not in detail))
               print(f'CGROUP {label} | exit={code} | {status}' + (f' | {detail}' if detail else ''))
-          
-          
+
+
           def decode_path(raw):
               if re.search(r'\\(?![0-7]{3})', raw):
                   raise ValueError('invalid_mount_escape')
@@ -85,17 +85,17 @@ jobs:
               if not value.startswith('/') or any(p in ('.', '..') for p in value.split('/')) or os.path.normpath(value) != value:
                   raise ValueError('invalid_path')
               return value
-          
-          
+
+
           def read(path):
               with open(path, encoding='utf-8') as stream:
                   return stream.read().strip()
-          
-          
+
+
           def tokens(path):
               return set(read(path).split())
-          
-          
+
+
           def assess_file(label, path, parser, root_scope=False):
               try:
                   value = parser(read(path))
@@ -104,32 +104,32 @@ jobs:
                   record(label, 'ROOT SCOPE' if root_scope else 'NOT VERIFIED', 'unreadable_or_absent')
               except (ValueError, UnicodeError, IndexError):
                   record(label, 'FAIL', 'invalid_value')
-          
-          
+
+
           def nonnegative(s):
               if not re.fullmatch(r'[0-9]+', s):
                   raise ValueError('not_integer')
               return str(int(s))
-          
-          
+
+
           def limit(s):
               return 'max' if s == 'max' else nonnegative(s)
-          
-          
+
+
           def cpu_max(s):
               fields = s.split()
               if len(fields) != 2 or not re.fullmatch(r'[0-9]+', fields[1]) or int(fields[1]) < 1:
                   raise ValueError('invalid_cpu_max')
               return f'{limit(fields[0])}/{int(fields[1])}'
-          
-          
+
+
           def cpu_usage(s):
               matches = [line.split() for line in s.splitlines() if line.split()[:1] == ['usage_usec']]
               if len(matches) != 1 or len(matches[0]) != 2:
                   raise ValueError('invalid_cpu_stat')
               return nonnegative(matches[0][1])
-          
-          
+
+
           def topology():
               try:
                   entries = []
@@ -171,8 +171,8 @@ jobs:
               except (OSError, ValueError, UnicodeError):
                   record('topology', 'NOT VERIFIED', 'mapping_missing_invalid_or_ambiguous')
                   return None, False
-          
-          
+
+
           def inspect():
               path, process_at_mount_root = topology()
               if path is None:
@@ -216,8 +216,8 @@ jobs:
                   assess_file(name, os.path.join(path, filename), parser, process_at_mount_root)
               if process_at_mount_root:
                   record('nonroot_resource_enforcement_evidence', 'NOT VERIFIED', 'process_at_mount_root')
-          
-          
+
+
           def docker_metadata():
               try:
                   proc = subprocess.run(
@@ -237,8 +237,8 @@ jobs:
                   record('docker_cgroup_metadata', 'PASS', f'version=2 driver={driver}')
               except (OSError, subprocess.TimeoutExpired, UnicodeError):
                   record('docker_cgroup_metadata', 'NOT VERIFIED', 'unavailable')
-          
-          
+
+
           try:
               inspect()
               docker_metadata()
