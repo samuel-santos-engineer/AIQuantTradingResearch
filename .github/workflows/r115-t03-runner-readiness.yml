@@ -260,30 +260,91 @@ jobs:
           printf '%s\n' "$cgroup_output"
           # checks counts invocations; cgroup totals count mandatory predicates.
           # Do not use the diagnostic exit code as its FAIL/unknown tally.
-          cgroup_summary_count=0
-          cgroup_fail=0
-          cgroup_unknown=0
-          cgroup_unresolved=0
-          cgroup_predicates=0
+          # Validate the producer records independently of its totals.
+          # Leaf diagnostics must be present but do not contribute to mandatory totals.
           cgroup_parse_ok=0
-          while IFS= read -r cgroup_line; do
-            if [[ "$cgroup_line" =~ ^CGROUP[[:space:]]TOTAL[[:space:]]predicates=([0-9]+)[[:space:]]mandatory_fail=([0-9]+)[[:space:]]mandatory_unknown=([0-9]+)[[:space:]]mandatory_unresolved=([0-9]+)[[:space:]]container_enforcement=NOT_VERIFIED$ ]]; then
-              cgroup_summary_count=$((cgroup_summary_count + 1))
-              cgroup_predicates="${BASH_REMATCH[1]}"
-              cgroup_fail="${BASH_REMATCH[2]}"
-              cgroup_unknown="${BASH_REMATCH[3]}"
-              cgroup_unresolved="${BASH_REMATCH[4]}"
-            fi
-          done <<< "$cgroup_output"
-          if (( cgroup_summary_count == 1 )) &&
-             [[ "$cgroup_predicates" =~ ^(0|[1-9][0-9]*)$ &&
-                "$cgroup_fail" =~ ^(0|[1-9][0-9]*)$ &&
-                "$cgroup_unknown" =~ ^(0|[1-9][0-9]*)$ &&
-                "$cgroup_unresolved" =~ ^(0|[1-9][0-9]*)$ ]] &&
-             (( cgroup_predicates >= cgroup_unresolved &&
-                cgroup_unresolved == cgroup_fail + cgroup_unknown )) &&
-             { (( cgroup_rc == 0 && cgroup_unresolved == 0 )) ||
-               (( cgroup_rc == 1 && cgroup_unresolved > 0 )); }; then
+          if verified="$(python3 - "$cgroup_rc" 3<<< "$cgroup_output" <<'PY'
+          import os
+          import re
+          import sys
+
+          lines = os.fdopen(3, 'rb').read().split(b'\n')
+          records = {}
+          statuses = ('PASS', 'FAIL', 'NOT VERIFIED', 'ROOT SCOPE')
+          for raw in lines[:-2]:
+              label, sep, rest = raw.decode('ascii', errors='replace').partition(' | ')
+              if not sep or not label.startswith('CGROUP ') or label[7:] in records:
+                  sys.exit(1)
+              records[label[7:]] = rest
+
+
+          def require(label, patterns, optional=False):
+              rest = records.pop(label, '')
+              for code, detail in patterns.items():
+                  prefix = f'exit={code} | {statuses[code]}' + (' | ' if detail else '')
+                  if rest.startswith(prefix) and re.fullmatch(detail, rest[len(prefix):]):
+                      if not optional:
+                          mandatory.append(code)
+                      return code
+              sys.exit(1)
+
+
+          mandatory = []
+          at_root = 'process_at_mount_root=1' in records.get('topology', '')
+          if require('topology', {0: 'process_at_mount_root=[01] mount_root_slash=[01]',
+                                  2: 'mapping_missing_invalid_or_ambiguous'}) == 0:
+              level = 0
+              while True:
+                  leaf = f'level{level}.cpu.enabled_for_children_diagnostic' in records
+                  if level == 0 and leaf != at_root:
+                      sys.exit(1)
+                  for control in ('cpu', 'memory'):
+                      base = f'level{level}.{control}.'
+                      controller = {0: '', 1: '', 2: ''}
+                      require(base + 'available', controller)
+                      if level:
+                          require(base + 'parent_enablement', controller)
+                      if leaf:
+                          require(base + 'enabled_for_children_diagnostic',
+                                  dict.fromkeys((0, 2, 3), 'nonmandatory_leaf'), optional=True)
+                      else:
+                          require(base + 'enabled_for_children', controller)
+                  if leaf:
+                      break
+                  level += 1
+
+              number = '(?:0|[1-9][0-9]*)'
+              limit = f'(?:max|{number})'
+              for name, value in (
+                  ('cpu.max', limit + '/[1-9][0-9]*'), ('cpu.stat.usage_usec', number),
+                  ('memory.max', limit), ('memory.current', number),
+                  ('memory.swap.max', limit), ('memory.swap.current', number),
+                  ('memory.peak', number),
+              ):
+                  require(name, {0: 'value=' + value, 1: 'invalid_value',
+                                 (3 if at_root else 2): 'unreadable_or_absent'})
+              if at_root:
+                  require('nonroot_resource_enforcement_evidence', {2: 'process_at_mount_root'})
+
+          require('docker_cgroup_metadata', {
+              0: 'version=2 driver=(systemd|cgroupfs)',
+              1: 'v2_or_driver_missing',
+              2: 'version=2 driver=other|unavailable|command_exit=-?[1-9][0-9]*',
+          })
+          failed = mandatory.count(1)
+          unknown = mandatory.count(2) + mandatory.count(3)
+          unresolved = failed + unknown
+          expected = (f'CGROUP TOTAL predicates={len(lines) - 2} mandatory_fail={failed} '
+                      f'mandatory_unknown={unknown} mandatory_unresolved={unresolved} '
+                      'container_enforcement=NOT_VERIFIED')
+          if records or lines[-2:] != [expected.encode('ascii'), b''] or sys.argv[1] != str(int(bool(unresolved))):
+              sys.exit(1)
+          print(f'{failed} {unknown} {unresolved}')
+          PY
+          )" && [[ "$verified" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+            cgroup_fail="${BASH_REMATCH[1]}"
+            cgroup_unknown="${BASH_REMATCH[2]}"
+            cgroup_unresolved="${BASH_REMATCH[3]}"
             cgroup_parse_ok=1
           fi
           checks=$((checks + 1))
