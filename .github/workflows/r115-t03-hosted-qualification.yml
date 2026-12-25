@@ -110,32 +110,86 @@ jobs:
                   require(row['stage'] == stage, 'missing or unexpected ' + stage)
                   return row
 
-              def activation(name, result, backend=None, reason=None):
-                  a = take('activation')
-                  require((a['id'], a['result'], a['backend']) == (name, result, backend), 'activation')
-                  if reason:
-                      require(a['reason'] == reason, 'activation reason')
-                  duration(a['wallMs'], 15000)
-                  attempts = a['attempts']
-                  require(isinstance(attempts, list) and bool(attempts) == (name != 'untrusted'), 'delivery evidence')
-                  seen = {}
-                  for attempt in attempts:
-                      artifact = attempt['name']
-                      require(artifact in ('manifest.json', 'projection.sqlite', 'projection.csv'), 'artifact')
-                      history = seen.setdefault(artifact, [])
-                      require(attempt['attempt'] == len(history) + 1, 'attempt sequence')
-                      if history:
-                          require(history[0]['outcome'] in ('transport', 'deadline') and
-                                  a['wallMs'] >= history[0]['wallMs'] + attempt['wallMs'] + 250, 'retry backoff')
-                      history.append(attempt)
-                      integer(attempt['attempt'], 1, 2)
-                      duration(attempt['wallMs'], 3000)
-                      integer(attempt['received'], 0, 16384 if attempt['name'] == 'manifest.json' else 2*MIB)
-                      integer(attempt['stagedBytes'], 0, 8*MIB)
+              manifest = ('manifest.json', 'ok')
+              sqlite = ('projection.sqlite', 'ok')
+              csv = ('projection.csv', 'ok')
+              auto = (manifest, sqlite, csv)
+              active = None
 
-              def cold(name):
+              def activation(name, result, deliveries, reason='NONE', backend=None, version=None):
+                  nonlocal active
+                  a = take('activation')
+                  require((a['id'], a['result'], a['backend'], a['reason']) ==
+                          (name, result, backend, reason), 'activation disposition')
+                  duration(a['wallMs'], 15000)
+
+                  # Each service has its own FixtureTime + Uptime clock. Only ready
+                  # installs a snapshot. Rejection and stale retain the exact old pair.
+                  stamp = a['validatedAt']
+                  if result == 'ready':
+                      match = re.fullmatch(r'2030-01-01T12:0([01]):([0-5][0-9])(?:\.([0-9]{1,7}))?\+00:00', stamp)
+                      require(match, 'fixture validation time')
+                      minute, second, fraction = match.groups()
+                      ticks = (60 * int(minute) + int(second)) * 10000000 + int((fraction or '').ljust(7, '0'))
+                      require(ticks <= 85 * 10000000 and (active is None or ticks > active[2]), 'validation clock')
+                      active = (version, stamp, ticks)
+                  elif result == 'unavailable':
+                      active = None
+                  if active is None:
+                      require(a['version'] is None and stamp is None, 'expired snapshot')
+                  else:
+                      integer(a['version'], active[0], active[0])
+                      require(stamp == active[1], 'validation time rollback')
+
+                  attempts = a['attempts']
+                  require(isinstance(attempts, list), 'delivery evidence')
+                  cursor = 0
+                  elapsed = 0
+                  for artifact, expected in deliveries:
+                      history = []
+                      while cursor < len(attempts) and attempts[cursor]['name'] == artifact:
+                          item = attempts[cursor]
+                          cursor += 1
+                          history.append(item)
+                          integer(item['attempt'], 1, 2)
+                          require(item['attempt'] == len(history), 'attempt sequence')
+                          duration(item['wallMs'], 3000)
+                          elapsed += item['wallMs']
+                          integer(item['received'], 0, 16384 if artifact == 'manifest.json' else 2*MIB)
+                          integer(item['stagedBytes'], 0, 8*MIB)
+                      outcomes = tuple(item['outcome'] for item in history)
+                      if isinstance(expected, tuple):
+                          require(outcomes == expected, 'scripted transfer')
+                      else:
+                          # Ordinary downloads can retry one transient fault. The harness
+                          # also requires exact artifact lists on fallback and isolation.
+                          exact = name in ('fallback', 'sidecar', 'query-only-setup', 'query-only-readback')
+                          require(outcomes == (expected,) or (not exact and outcomes in
+                                  (('transport', expected), ('deadline', expected))), 'transfer outcome')
+                      if len(history) == 2:
+                          elapsed += 250
+                      size = iso['inputInventory'][name + '/' + artifact]['bytes']
+                      integer(size, 1, 2*MIB)
+                      for item in history:
+                          received = item['received']
+                          require(received <= size, 'transfer size')
+                          if item['outcome'] == 'ok':
+                              require(received == size and item['stagedBytes'] >= received, 'complete delivery')
+                          elif item['outcome'] == 'DELIVERY_SIZE':
+                              require(size > 16384 and received == 0, 'oversized manifest')
+                          elif artifact == 'manifest.json' and name in ('partial', 'stall', 'recover'):
+                              require(received == size // 2 and received > 0, 'half manifest')
+                              if name == 'stall':
+                                  require(item['wallMs'] >= 2900, 'stall deadline')
+                          elif artifact == 'projection.csv' and name == 'csv-fail':
+                              require(received == 0, '503 delivery')
+                  require(cursor == len(attempts) and elapsed <= a['wallMs'], 'delivery order or duration')
+
+              def cold(name, version):
+                  nonlocal active
                   take('listener')
-                  activation(name, 'ready', 'sqlite')
+                  active = None
+                  activation(name, 'ready', auto, backend='sqlite', version=version)
                   c = take('cold')
                   require(c['backend'] == 'sqlite', 'cold backend')
                   duration(c['wallMs'], 15000)
@@ -153,10 +207,10 @@ jobs:
                       and iso['mountWrite'] == 'EROFS', 'isolation')
               integer(limits['memoryMax'], 1, 256*MIB)
               integer(limits['scratchMax'], 1, 8*MIB)
-              cold('v1')
+              cold('v1', 1)
               for backend in ('sqlite', 'csv'):
                   if backend == 'csv':
-                      activation('v1', 'ready', 'csv')
+                      activation('v1', 'ready', (manifest, csv), backend='csv', version=1)
                   for symbol in ('BTC/USD', 'ETH/USD'):
                       w = take('warm')
                       require((w['backend'], w['instrument'], w['count']) == (backend, symbol, 20), 'warm group')
@@ -171,21 +225,37 @@ jobs:
               require(take('requestNegatives')['passed'] == [
                   'missingKey', 'unsupportedInstrument', 'duplicateJson', 'invalidUtf8', 'requestLimit',
                   'unsupportedEncoding', 'invalidIdentity', 'singleQueryAdmission', 'stalledQuery'], 'negatives')
-              for name in ('replaced', 'manifest-schema', 'provenance', 'traversal', 'size', 'manifest-size',
-                           'duplicate', 'hash', 'untrusted', 'sqlite-schema', 'row-decimal', 'row-order', 'parity'):
-                  activation(name, 'rejected')
-              activation('fallback', 'ready', 'csv', 'SQLITE_QUERY')
-              activation('csv-fail', 'stale', reason='DELIVERY')
+              for name, reason, deliveries in (
+                  ('replaced', 'MANIFEST_HASH', (manifest,)),
+                  ('manifest-schema', 'MANIFEST_SCHEMA', (manifest,)),
+                  ('provenance', 'PROVENANCE', (manifest,)),
+                  ('traversal', 'ARTIFACT_PATH', (manifest,)),
+                  ('size', 'ARTIFACT_SIZE', (manifest,)),
+                  ('manifest-size', 'DELIVERY_SIZE', (('manifest.json', 'DELIVERY_SIZE'),)),
+                  ('duplicate', 'FORMAT', (manifest,)),
+                  ('hash', 'ARTIFACT_HASH', (manifest, csv)),
+                  ('untrusted', 'PIN_MISSING', ()),
+                  ('sqlite-schema', 'SQLITE_SCHEMA', (manifest, sqlite)),
+                  ('row-decimal', 'ROW_DECIMAL', (manifest, csv)),
+                  ('row-order', 'ROW_TIME', (manifest, csv)),
+                  ('parity', 'PROJECTION', auto),
+              ):
+                  activation(name, 'rejected', deliveries, reason)
+              activation('fallback', 'ready', auto, 'SQLITE_QUERY', 'csv', 1)
+              failed = ('transport', 'transport')
+              activation('csv-fail', 'stale', (manifest, ('projection.csv', failed)), 'DELIVERY')
               for name in ('sidecar', 'query-only-setup', 'query-only-readback'):
-                  activation(name, 'rejected', reason='SQLITE_SIDECAR' if name == 'sidecar' else 'SQLITE_QUERY_ONLY')
-              activation('recover', 'ready', 'sqlite')
-              cold('v2')
-              activation('v2', 'ready', 'csv')
-              activation('v2', 'ready', 'sqlite')
-              activation('v1', 'rejected', reason='VERSION')
-              activation('stall', 'stale', reason='DELIVERY')
+                  activation(name, 'rejected', (manifest, sqlite),
+                             'SQLITE_SIDECAR' if name == 'sidecar' else 'SQLITE_QUERY_ONLY')
+              activation('recover', 'ready', (('manifest.json', ('transport', 'ok')), sqlite, csv),
+                         backend='sqlite', version=2)
+              cold('v2', 2)
+              activation('v2', 'ready', (manifest, csv), backend='csv', version=2)
+              activation('v2', 'ready', auto, backend='sqlite', version=2)
+              activation('v1', 'rejected', (manifest,), 'VERSION')
+              activation('stall', 'stale', (('manifest.json', ('deadline', 'deadline')),), 'DELIVERY')
               require(take('clock')['result'] == 'expired', 'staleness')
-              activation('partial', 'unavailable', reason='DELIVERY')
+              activation('partial', 'unavailable', (('manifest.json', failed),), 'DELIVERY')
               screened = take('screened')
               complete = take('complete')
               require(next(events, None) is None and rows[-1] is complete, 'trailing evidence')
@@ -216,7 +286,8 @@ jobs:
                   'warm': ('backend', 'instrument', 'count', 'p95Ms', 'samplesMs'),
                   'stalledQuery': ('serverBudgetMs', 'clientObservationMs'),
                   'requestNegatives': ('passed',),
-                  'activation': ('id', 'result', 'backend', 'wallMs'),
+                  'activation': ('id', 'result', 'backend', 'reason', 'version', 'validatedAt', 'wallMs'),
+                  'clock': ('result',),
                   'screened': ('cgroupCpuUsec', 'cgroupCpuAllowedUsec', 'memoryPeakBytes',
                                'inputsUnchanged', 'scratchEmpty', 'wallMs'),
                   'complete': ('imageId', 'revision', 'result', 'wallMs', 'hostCpuUsec', 'cgroupCpuUsec',
@@ -226,7 +297,7 @@ jobs:
               safe[2]['limits'] = {k: limits[k] for k in ('cpuMax', 'memoryMax', 'swapMax', 'scratchMax', 'uid')}
               for src, dest in zip(rows, safe):
                   if src['stage'] == 'activation':
-                      dest['attempts'] = [{k: item[k] for k in ('name', 'attempt', 'wallMs', 'received', 'stagedBytes')}
+                      dest['attempts'] = [{k: item[k] for k in ('name', 'attempt', 'outcome', 'wallMs', 'received', 'stagedBytes')}
                                           for item in src['attempts']]
               return safe
 
