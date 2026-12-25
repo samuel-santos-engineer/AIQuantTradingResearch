@@ -1,0 +1,267 @@
+name: R1.15 T03 hosted synthetic screening (build blocked)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: r115-t03-hosted-qualification
+  cancel-in-progress: false
+
+jobs:
+  screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify pinned public source and enforce hosted screening boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REPOSITORY" == samuel-santos-engineer/AIQuantTradingResearch ]]
+          [[ "$GITHUB_REF" == refs/heads/main && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          umask 077
+          exec env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 python3 -I -B - <<'PY'
+          import json
+          import math
+          import os
+          from pathlib import Path
+          import platform
+          import re
+          import subprocess
+          import sys
+          import tempfile
+
+          REV = 'cdf09cb9e26738e90fa6bb57536ff5cfd15fc45e'
+          URL = 'https://github.com/samuel-santos-engineer/AIQuantTradingResearch.git'
+          BASE = 'tests/runtime/release_1_15/'
+          FILES = {
+              't03_readonly_probe/Dockerfile': 'ba8688c5c0cfb1b66b59ccb855661f912ea62cea',
+              't03_readonly_probe/T03ReadOnlyProbe.csproj': 'e1ba12252a03ad26c31e08977650b41b7451f94e',
+              't03_readonly_probe/Program.cs': '8a6d859b426880f256a5014c5a7d755c420a5336',
+              'test_t03_readonly_probe.py': '45bae5e3fce9fc7df01900f6def689d29678baca',
+          }
+          DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
+          MIB = 1024 * 1024
+
+
+          def require(ok, condition):
+              if not ok:
+                  raise SystemExit('FAIL: ' + condition)
+
+
+          def run(*args, seconds=30):
+              return subprocess.run(args, cwd=root, check=True, timeout=seconds,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL).stdout
+
+
+          def source():
+              git = ['git', '-c', 'credential.helper=', '-c', 'http.followRedirects=false',
+                     '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always']
+              run(*git, 'init', '--bare', '--template=', 'objects.git')
+              git += ['--git-dir=objects.git']
+              run(*git, 'remote', 'add', 'origin', URL)
+              run(*git, 'config', 'remote.origin.promisor', 'true')
+              run(*git, 'config', 'remote.origin.partialclonefilter', 'blob:none')
+              run(*git, 'fetch', '--no-tags', '--depth=1', '--filter=blob:none', 'origin', REV, seconds=90)
+              require(run(*git, 'rev-parse', 'FETCH_HEAD^{commit}') == (REV + '\n').encode(), 'revision')
+              for name, blob in FILES.items():
+                  path = BASE + name
+                  entry = run(*git, 'ls-tree', REV, '--', path)
+                  require(entry == f'100644 blob {blob}\t{path}\n'.encode(), 'tree entry')
+                  # Lazy fetch only the pinned file contents. Never check out repository files.
+                  data = run(*git, 'cat-file', 'blob', blob)
+                  dest = root / 'context' / name
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  dest.write_bytes(data)
+                  require(run(*git, 'hash-object', '--no-filters', str(dest)) == (blob + '\n').encode(), 'raw blob')
+                  print('verified', name, blob, flush=True)
+
+
+          def require_build_boundary():
+              # MCR + layer delivery, base-configured apt mirrors and dotnet publish
+              # (possible NuGet/audit/telemetry) are NOT limited by digest pins.
+              # No approved enforced build routes on this runner. No input bypass.
+              raise SystemExit('BLOCKED before build: require separately reviewed egress enforcement and owner run grant')
+
+
+          def unique(pairs):
+              result = dict(pairs)
+              require(len(result) == len(pairs), 'duplicate JSON key')
+              return result
+
+
+          def integer(n, low, high):
+              require(type(n) is int and low <= n <= high, 'integer measurement')
+
+
+          def duration(n, high):
+              require(type(n) in (int, float) and math.isfinite(n) and 0 <= n <= high, 'timing')
+
+
+          def evidence(raw, image):
+              rows = [json.loads(line, object_pairs_hook=unique) for line in raw.decode('utf-8').splitlines()]
+              events = iter(rows)
+
+              def take(stage):
+                  row = next(events)
+                  require(row['stage'] == stage, 'missing or unexpected ' + stage)
+                  return row
+
+              def activation(name, result, backend=None, reason=None):
+                  a = take('activation')
+                  require((a['id'], a['result'], a['backend']) == (name, result, backend), 'activation')
+                  if reason:
+                      require(a['reason'] == reason, 'activation reason')
+                  duration(a['wallMs'], 15000)
+                  attempts = a['attempts']
+                  require(isinstance(attempts, list) and bool(attempts) == (name != 'untrusted'), 'delivery evidence')
+                  seen = {}
+                  for attempt in attempts:
+                      artifact = attempt['name']
+                      require(artifact in ('manifest.json', 'projection.sqlite', 'projection.csv'), 'artifact')
+                      history = seen.setdefault(artifact, [])
+                      require(attempt['attempt'] == len(history) + 1, 'attempt sequence')
+                      if history:
+                          require(history[0]['outcome'] in ('transport', 'deadline') and
+                                  a['wallMs'] >= history[0]['wallMs'] + attempt['wallMs'] + 250, 'retry backoff')
+                      history.append(attempt)
+                      integer(attempt['attempt'], 1, 2)
+                      duration(attempt['wallMs'], 3000)
+                      integer(attempt['received'], 0, 16384 if attempt['name'] == 'manifest.json' else 2*MIB)
+                      integer(attempt['stagedBytes'], 0, 8*MIB)
+
+              def cold(name):
+                  take('listener')
+                  activation(name, 'ready', 'sqlite')
+                  c = take('cold')
+                  require(c['backend'] == 'sqlite', 'cold backend')
+                  duration(c['wallMs'], 15000)
+
+              prepared = take('prepared')
+              integer(prepared['inputBytes'], 1, 8*MIB)
+              duration(prepared['wallMs'], 85000)
+              duration(take('containerCreated')['wallMs'], 85000)
+              iso = take('isolation')
+              integer(iso['inputBytes'], 1, prepared['inputBytes'])
+              limits = iso['limits']
+              quota, period = limits['cpuMax']
+              require(iso['inputInventory'] and iso['trustPins'], 'input inventory')
+              require(0 < 2 * quota <= period and limits['swapMax'] == 0 and limits['uid'] == 1654
+                      and iso['mountWrite'] == 'EROFS', 'isolation')
+              integer(limits['memoryMax'], 1, 256*MIB)
+              integer(limits['scratchMax'], 1, 8*MIB)
+              cold('v1')
+              for backend in ('sqlite', 'csv'):
+                  if backend == 'csv':
+                      activation('v1', 'ready', 'csv')
+                  for symbol in ('BTC/USD', 'ETH/USD'):
+                      w = take('warm')
+                      require((w['backend'], w['instrument'], w['count']) == (backend, symbol, 20), 'warm group')
+                      samples = w['samplesMs']
+                      require(len(samples) == 20, 'sample count')
+                      for sample in samples:
+                          duration(sample, 4000)
+                      duration(w['p95Ms'], 250)
+                      require(w['p95Ms'] == sorted(samples)[18], 'per-group p95')
+              stall = take('stalledQuery')
+              require(stall['serverBudgetMs'] == 4000 and 3500 <= stall['clientObservationMs'] <= 4000, 'stall')
+              require(take('requestNegatives')['passed'] == [
+                  'missingKey', 'unsupportedInstrument', 'duplicateJson', 'invalidUtf8', 'requestLimit',
+                  'unsupportedEncoding', 'invalidIdentity', 'singleQueryAdmission', 'stalledQuery'], 'negatives')
+              for name in ('replaced', 'manifest-schema', 'provenance', 'traversal', 'size', 'manifest-size',
+                           'duplicate', 'hash', 'untrusted', 'sqlite-schema', 'row-decimal', 'row-order', 'parity'):
+                  activation(name, 'rejected')
+              activation('fallback', 'ready', 'csv', 'SQLITE_QUERY')
+              activation('csv-fail', 'stale', reason='DELIVERY')
+              for name in ('sidecar', 'query-only-setup', 'query-only-readback'):
+                  activation(name, 'rejected', reason='SQLITE_SIDECAR' if name == 'sidecar' else 'SQLITE_QUERY_ONLY')
+              activation('recover', 'ready', 'sqlite')
+              cold('v2')
+              activation('v2', 'ready', 'csv')
+              activation('v2', 'ready', 'sqlite')
+              activation('v1', 'rejected', reason='VERSION')
+              activation('stall', 'stale', reason='DELIVERY')
+              require(take('clock')['result'] == 'expired', 'staleness')
+              activation('partial', 'unavailable', reason='DELIVERY')
+              screened = take('screened')
+              complete = take('complete')
+              require(next(events, None) is None and rows[-1] is complete, 'trailing evidence')
+              for record in (prepared, complete):
+                  require(record['imageId'] == image and record['revision'] == REV, 'source binding')
+              require(complete['result'] == 'synthetic-screen-only' and screened['inputsUnchanged'] is True
+                      and screened['scratchEmpty'] is True, 'completion')
+              integer(screened['memoryPeakBytes'], 1, limits['memoryMax'])
+              duration(complete['wallMs'], 90000)
+              duration(screened['wallMs'], 85000)
+              require(prepared['wallMs'] + screened['wallMs'] <= complete['wallMs'], 'wall accounting')
+              cap = screened['cgroupCpuAllowedUsec']
+              integer(cap, 1, 8900000)
+              integer(screened['cgroupCpuUsec'], 1, cap - 1)
+              integer(complete['hostCpuUsec'], 1, 10000000)
+              integer(complete['aggregateCpuUsec'], 1, 10000000)
+              require(complete['cgroupCpuUsec'] == screened['cgroupCpuUsec']
+                      and complete['chargedExitTailUsec'] == 100000
+                      and complete['aggregateCpuUsec'] == complete['hostCpuUsec'] + screened['cgroupCpuUsec'] + 100000,
+                      'CPU accounting')
+              # Retain synthetic measurements without printing inventories, trust
+              # material, arbitrary subprocess output or unexpected JSON fields.
+              public = {
+                  'prepared': ('imageId', 'revision', 'inputBytes', 'wallMs'),
+                  'containerCreated': ('wallMs',),
+                  'isolation': ('inputBytes', 'mountWrite'),
+                  'cold': ('backend', 'wallMs'),
+                  'warm': ('backend', 'instrument', 'count', 'p95Ms', 'samplesMs'),
+                  'stalledQuery': ('serverBudgetMs', 'clientObservationMs'),
+                  'requestNegatives': ('passed',),
+                  'activation': ('id', 'result', 'backend', 'wallMs'),
+                  'screened': ('cgroupCpuUsec', 'cgroupCpuAllowedUsec', 'memoryPeakBytes',
+                               'inputsUnchanged', 'scratchEmpty', 'wallMs'),
+                  'complete': ('imageId', 'revision', 'result', 'wallMs', 'hostCpuUsec', 'cgroupCpuUsec',
+                               'chargedExitTailUsec', 'aggregateCpuUsec'),
+              }
+              safe = [dict(stage=r['stage'], **{k: r[k] for k in public.get(r['stage'], ())}) for r in rows]
+              safe[2]['limits'] = {k: limits[k] for k in ('cpuMax', 'memoryMax', 'swapMax', 'scratchMax', 'uid')}
+              for src, dest in zip(rows, safe):
+                  if src['stage'] == 'activation':
+                      dest['attempts'] = [{k: item[k] for k in ('name', 'attempt', 'wallMs', 'received', 'stagedBytes')}
+                                          for item in src['attempts']]
+              return safe
+
+
+          def screen():
+              require(platform.system() == 'Linux' and platform.machine() == 'x86_64', 'native Linux amd64')
+              source()
+              require_build_boundary()
+              run(*DOCKER, 'build', '--platform=linux/amd64', '--pull', '--no-cache',
+                  '--build-arg', 'T03_SOURCE_REVISION=' + REV, '--iidfile', 'image.id',
+                  '-f', 'context/t03_readonly_probe/Dockerfile', 'context', seconds=600)
+              image = (root / 'image.id').read_text('ascii').strip()
+              require(re.fullmatch('sha256:[0-9a-f]{64}', image), 'immutable image ID')
+              try:
+                  print('hosted synthetic only', REV, image, flush=True)
+                  raw = run('python3', '-I', '-B', 'context/test_t03_readonly_probe.py',
+                            '--approved-local-synthetic', '--image', image, '--source-revision', REV, seconds=95)
+                  # The pinned host checks the exact image ID, revision label, OS, arch,
+                  # user, exit and OOM state, and removes its unique container before complete.
+                  return evidence(raw, image)
+              finally:
+                  run(*DOCKER, 'image', 'rm', image)
+
+
+          try:
+              with tempfile.TemporaryDirectory(prefix='t03-hosted-', dir='/tmp') as directory:
+                  root = Path(directory)
+                  os.environ.update(HOME=directory, DOCKER_CONFIG=str(root / 'docker'),
+                                    GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
+                                    GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='https')
+                  report = screen()
+          except Exception as error:
+              sys.exit('FAIL: hosted screening or cleanup: ' + type(error).__name__)
+          # Publish only after the harness, image removal and private-directory cleanup succeed.
+          for row in report:
+              print(json.dumps(row, allow_nan=False, separators=(',', ':')))
+          print('HOSTED SYNTHETIC SCREEN ONLY: complete, cleanup succeeded')
+          PY
