@@ -263,6 +263,9 @@ jobs:
           # Validate the producer records independently of its totals.
           # Leaf diagnostics must be present but do not contribute to mandatory totals.
           cgroup_parse_ok=0
+          # Bound decimal fields before Bash arithmetic, even on validator malfunction.
+          count_pattern='(0|[1-9][0-9]{0,8})'
+          tally_pattern="^$count_pattern $count_pattern $count_pattern$"
           if verified="$(python3 - "$cgroup_rc" 3<<< "$cgroup_output" <<'PY'
           import os
           import re
@@ -278,7 +281,30 @@ jobs:
               records[label[7:]] = rest
 
 
+          def finish():
+              failed = mandatory.count(1)
+              unknown = mandatory.count(2) + mandatory.count(3)
+              unresolved = failed + unknown
+              expected = (f'CGROUP TOTAL predicates={len(lines) - 2} mandatory_fail={failed} '
+                          f'mandatory_unknown={unknown} mandatory_unresolved={unresolved} '
+                          'container_enforcement=NOT_VERIFIED')
+              if records or lines[-2:] != [expected.encode('ascii'), b''] or sys.argv[1] != str(int(bool(unresolved))):
+                  sys.exit(1)
+              print(f'{failed} {unknown} {unresolved}')
+              sys.exit(0)
+
+
           def require(label, patterns, optional=False):
+              # An interruption may replace the next expected predicate only
+              # after a validated producer prefix. Never infer skipped outcomes.
+              if interrupted:
+                  if mandatory and len(records) == 1 and terminal in records:
+                      if records.pop(terminal) != 'exit=2 | NOT VERIFIED | sanitized_failure':
+                          sys.exit(1)
+                      mandatory.append(2)
+                      finish()
+                  if next(iter(records), None) != label:
+                      sys.exit(1)
               rest = records.pop(label, '')
               for code, detail in patterns.items():
                   prefix = f'exit={code} | {statuses[code]}' + (' | ' if detail else '')
@@ -289,26 +315,29 @@ jobs:
               sys.exit(1)
 
 
+          terminal = 'unexpected_diagnostic_error'
+          interrupted = terminal in records
           mandatory = []
           at_root = 'process_at_mount_root=1' in records.get('topology', '')
           if require('topology', {0: 'process_at_mount_root=[01] mount_root_slash=[01]',
                                   2: 'mapping_missing_invalid_or_ambiguous'}) == 0:
+              controller = {0: '', 1: '', 2: ''}
               level = 0
               while True:
                   leaf = f'level{level}.cpu.enabled_for_children_diagnostic' in records
-                  if level == 0 and leaf != at_root:
-                      sys.exit(1)
+                  if level == 0:
+                      leaf = at_root
                   for control in ('cpu', 'memory'):
                       base = f'level{level}.{control}.'
-                      controller = {0: '', 1: '', 2: ''}
                       require(base + 'available', controller)
-                      if level:
-                          require(base + 'parent_enablement', controller)
                       if leaf:
                           require(base + 'enabled_for_children_diagnostic',
                                   dict.fromkeys((0, 2, 3), 'nonmandatory_leaf'), optional=True)
                       else:
                           require(base + 'enabled_for_children', controller)
+                  if level:
+                      for control in ('cpu', 'memory'):
+                          require(f'level{level}.{control}.parent_enablement', controller)
                   if leaf:
                       break
                   level += 1
@@ -331,21 +360,19 @@ jobs:
               1: 'v2_or_driver_missing',
               2: 'version=2 driver=other|unavailable|command_exit=-?[1-9][0-9]*',
           })
-          failed = mandatory.count(1)
-          unknown = mandatory.count(2) + mandatory.count(3)
-          unresolved = failed + unknown
-          expected = (f'CGROUP TOTAL predicates={len(lines) - 2} mandatory_fail={failed} '
-                      f'mandatory_unknown={unknown} mandatory_unresolved={unresolved} '
-                      'container_enforcement=NOT_VERIFIED')
-          if records or lines[-2:] != [expected.encode('ascii'), b''] or sys.argv[1] != str(int(bool(unresolved))):
-              sys.exit(1)
-          print(f'{failed} {unknown} {unresolved}')
+          finish()
           PY
-          )" && [[ "$verified" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+          )" && [[ "$verified" =~ $tally_pattern ]]; then
             cgroup_fail="${BASH_REMATCH[1]}"
             cgroup_unknown="${BASH_REMATCH[2]}"
             cgroup_unresolved="${BASH_REMATCH[3]}"
-            cgroup_parse_ok=1
+            tally=" mandatory_fail=$cgroup_fail mandatory_unknown=$cgroup_unknown"
+            tally+=" mandatory_unresolved=$cgroup_unresolved container_enforcement=NOT_VERIFIED"
+            if (( cgroup_fail + cgroup_unknown == cgroup_unresolved &&
+                  cgroup_rc == (cgroup_unresolved > 0) )) &&
+               [[ "$cgroup_output" == *"$tally" ]]; then
+              cgroup_parse_ok=1
+            fi
           fi
           checks=$((checks + 1))
           if (( cgroup_parse_ok == 1 )); then
