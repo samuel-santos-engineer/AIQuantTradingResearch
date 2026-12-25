@@ -1,4 +1,4 @@
-name: R1.15 T03 hosted synthetic screening (build blocked)
+name: R1.15 T03 hosted synthetic screening
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Verify pinned public source and enforce hosted screening boundary
+      - name: Verify pinned source, build locally and screen with network disabled at runtime
         shell: bash
         run: |
           set -euo pipefail
@@ -78,13 +78,6 @@ jobs:
                   dest.write_bytes(data)
                   require(run(*git, 'hash-object', '--no-filters', str(dest)) == (blob + '\n').encode(), 'raw blob')
                   print('verified', name, blob, flush=True)
-
-
-          def require_build_boundary():
-              # MCR + layer delivery, base-configured apt mirrors and dotnet publish
-              # (possible NuGet/audit/telemetry) are NOT limited by digest pins.
-              # No approved enforced build routes on this runner. No input bypass.
-              raise SystemExit('BLOCKED before build: require separately reviewed egress enforcement and owner run grant')
 
 
           def unique(pairs):
@@ -305,7 +298,14 @@ jobs:
           def screen():
               require(platform.system() == 'Linux' and platform.machine() == 'x86_64', 'native Linux amd64')
               source()
-              require_build_boundary()
+              # E1 permits ordinary public dependency traffic only for the pinned
+              # build. No destination filtering or telemetry suppression is implied.
+              config = root / 'docker'
+              require(os.environ.get('DOCKER_CONFIG') == str(config) and not config.exists(),
+                      'fresh private Docker configuration')
+              config.mkdir(mode=0o700)
+              print('Public build scope: pinned .NET bases, OS packages, NuGet restore and security audit. '
+                    'Destinations and redirects NOT VERIFIED. Runtime network: none.', flush=True)
               run(*DOCKER, 'build', '--platform=linux/amd64', '--pull', '--no-cache',
                   '--build-arg', 'T03_SOURCE_REVISION=' + REV, '--iidfile', 'image.id',
                   '-f', 'context/t03_readonly_probe/Dockerfile', 'context', seconds=600)
