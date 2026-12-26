@@ -29,9 +29,11 @@ jobs:
           from pathlib import Path
           import platform
           import re
+          import selectors
           import subprocess
           import sys
           import tempfile
+          import time
 
           REV = 'cdf09cb9e26738e90fa6bb57536ff5cfd15fc45e'
           URL = 'https://github.com/samuel-santos-engineer/AIQuantTradingResearch.git'
@@ -51,10 +53,131 @@ jobs:
                   raise SystemExit('FAIL: ' + condition)
 
 
+          # Drain both harness pipes without retaining unbounded output or logging raw bytes.
+          def capture(args, seconds):
+              end = time.monotonic() + seconds
+              with selectors.DefaultSelector() as pipes, subprocess.Popen(
+                      args, cwd=root, stdin=subprocess.DEVNULL,
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                  try:
+                      for stream, key in ((child.stdout, 'stdout'), (child.stderr, 'stderr')):
+                          pipes.register(stream, selectors.EVENT_READ, key)
+                      while pipes.get_map():
+                          left = end - time.monotonic()
+                          if left <= 0 or not (ready := pipes.select(left)):
+                              raise subprocess.TimeoutExpired(args, seconds)
+                          for event, _ in ready:
+                              chunk = os.read(event.fd, 65536)
+                              if not chunk:
+                                  pipes.unregister(event.fileobj)
+                                  continue
+                              buf = captured[event.data]
+                              limit = MIB if event.data == 'stdout' else 65536
+                              buf.extend(chunk[:max(0, limit + 1 - len(buf))])
+                      code = child.wait(timeout=max(0, end - time.monotonic()))
+                      if code:
+                          raise subprocess.CalledProcessError(code, args)
+                  finally:
+                      if child.poll() is None:
+                          child.kill()
+              return bytes(captured['stdout'])
+
+
           def run(*args, seconds=30):
+              if args[0] == 'python3':
+                  return capture(args, seconds)
               return subprocess.run(args, cwd=root, check=True, timeout=seconds,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE if args[0] == 'git' else subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL).stdout
+
+
+          def category():
+              # Only map complete terminal lines. A nested exception is a hint, never
+              # the measured return code of the outer harness or proof of cleanup.
+              data = captured['stderr']
+              if len(data) > 65536 or not data.endswith(b'\n'):
+                  return 'unknown'
+              # Python may chain a second failure from container removal.
+              parts = bytes(data).split(b'\n\nDuring handling of the above exception, another exception occurred:\n\n')
+              return ','.join(classify(part.rstrip(b'\n').split(b'\n')[-1]) for part in parts[-2:])
+
+
+          def classify(line):
+              known = {
+                  b'RuntimeError: local image identity': 'image_identity',
+                  b'RuntimeError: non-regular fixture entry': 'fixture_entry',
+                  b'RuntimeError: fixture file size': 'fixture_size',
+                  b'RuntimeError: input storage cap': 'fixture_storage',
+                  b'RuntimeError: export journal': 'fixture_journal',
+                  b'RuntimeError: export page cap': 'fixture_pages',
+                  b'RuntimeError: CPU exhausted in preparation': 'preparation_cpu',
+                  b'RuntimeError: container attached exit': 'container_start',
+                  b'RuntimeError: duplicate final measurement': 'duplicate_screened',
+                  b'RuntimeError: missing final container evidence': 'container_state',
+                  b'RuntimeError: aggregate wall or CPU ceiling': 'aggregate_limit',
+                  b'RuntimeError: total wall budget': 'wall_budget',
+                  b'RuntimeError: no wall budget': 'wall_budget',
+                  b'TimeoutError: wall deadline': 'wall_deadline',
+              }
+              if line in known:
+                  return known[line]
+              match = re.fullmatch(
+                  rb"subprocess\.CalledProcessError: Command '(\[.{1,4096}\])' returned non-zero exit status ([1-9][0-9]{0,2})\.",
+                  line)
+              if match and int(match[2]) <= 255:
+                  status = 'exit=' + str(int(match[2]))
+              else:
+                  match = re.fullmatch(
+                      rb"subprocess\.TimeoutExpired: Command '(\[.{1,4096}\])' timed out after [0-9.]+ seconds", line)
+                  if not match:
+                      return 'unknown'
+                  status = 'timeout'
+              cmd = match[1]
+              for prefix, label in [
+                  (['openssl', 'req', '-x509', '-newkey'], 'openssl'),
+                  (DOCKER + ['image', 'inspect'], 'image_inspect'),
+                  (DOCKER + ['create', '--name'], 'container_create'),
+                  (DOCKER + ['start', '--attach'], 'container_start'),
+                  (DOCKER + ['inspect', '--format'], 'container_inspect'),
+                  (DOCKER + ['rm', '-f'], 'container_remove'),
+              ]:
+                  if cmd.startswith(repr(prefix)[:-1].encode() + b', '):
+                      return label + '_' + status
+              return 'unknown'
+
+
+          def checkpoint():
+              # Only two host milestones are checked here. No measurement is published.
+              last = 'unknown'
+              try:
+                  lines = bytes(captured['stdout']).split(b'\n', 2)
+                  for index, stage in enumerate(('prepared', 'containerCreated')):
+                      if len(lines) <= index + 1 or len(lines[index]) > 1024:
+                          break
+                      row = json.loads(lines[index].decode('utf-8'), object_pairs_hook=unique)
+                      require(row['stage'] == stage, 'stage')
+                      duration(row['wallMs'], 85000)
+                      if index == 0:
+                          require(set(row) == {'stage', 'revision', 'imageId', 'inputBytes', 'wallMs'}
+                                  and row['revision'] == REV and row['imageId'] == image, 'binding')
+                          integer(row['inputBytes'], 1, 8*MIB)
+                      else:
+                          require(set(row) == {'stage', 'wallMs'}, 'creation')
+                      last = stage
+              except (Exception, SystemExit):
+                  pass
+              return last
+
+
+          def failure(error):
+              if isinstance(error, OverflowError) and (len(captured['stdout']) > MIB or len(captured['stderr']) > 65536):
+                  return 'output_limit'
+              if isinstance(error, subprocess.TimeoutExpired):
+                  return 'timeout'
+              if isinstance(error, subprocess.CalledProcessError):
+                  return f'exit={error.returncode}'
+              return 'failed_status_unknown'
 
 
           def source():
@@ -296,8 +419,11 @@ jobs:
 
 
           def screen():
+              global phase, image
               require(platform.system() == 'Linux' and platform.machine() == 'x86_64', 'native Linux amd64')
               source()
+              outcomes['source'] = 'verified'
+              phase = 'build'
               # E1 permits ordinary public dependency traffic only for the pinned
               # build. No destination filtering or telemetry suppression is implied.
               config = root / 'docker'
@@ -309,30 +435,63 @@ jobs:
               run(*DOCKER, 'build', '--platform=linux/amd64', '--pull', '--no-cache',
                   '--build-arg', 'T03_SOURCE_REVISION=' + REV, '--iidfile', 'image.id',
                   '-f', 'context/t03_readonly_probe/Dockerfile', 'context', seconds=600)
-              image = (root / 'image.id').read_text('ascii').strip()
-              require(re.fullmatch('sha256:[0-9a-f]{64}', image), 'immutable image ID')
-              try:
-                  print('hosted synthetic only', REV, image, flush=True)
-                  raw = run('python3', '-I', '-B', 'context/test_t03_readonly_probe.py',
-                            '--approved-local-synthetic', '--image', image, '--source-revision', REV, seconds=95)
-                  # The pinned host checks the exact image ID, revision label, OS, arch,
-                  # user, exit and OOM state, and removes its unique container before complete.
-                  return evidence(raw, image)
-              finally:
-                  run(*DOCKER, 'image', 'rm', image)
+              outcomes['build'] = 'exit=0'
+              phase = 'image_identity'
+              candidate = (root / 'image.id').read_text('ascii').strip()
+              require(re.fullmatch('sha256:[0-9a-f]{64}', candidate), 'immutable image ID')
+              image = candidate
+              outcomes['image_identity'] = 'validated'
+              print('hosted synthetic only', REV, image, flush=True)
+              phase = 'harness'
+              raw = run('python3', '-I', '-B', 'context/test_t03_readonly_probe.py',
+                        '--approved-local-synthetic', '--image', image, '--source-revision', REV, seconds=95)
+              outcomes['harness'] = 'exit=0'
+              phase = 'evidence'
+              if len(raw) > MIB or len(captured['stderr']) > 65536:
+                  raise OverflowError()
+              # A reported harness exception contradicts a nominal zero exit.
+              require(category() == 'unknown' and b'Traceback (most recent call last):' not in captured['stderr'],
+                      'contradictory harness diagnostics')
+              result = evidence(raw, image)
+              # Serialize before accepting evidence, never after a partial publication.
+              lines = [json.dumps(row, allow_nan=False, separators=(',', ':')) for row in result]
+              outcomes['evidence'] = 'validated'
+              return lines
 
 
+          phase = 'source'
+          outcomes = dict.fromkeys(('source', 'build', 'image_identity', 'harness', 'evidence', 'image_cleanup',
+                                    'directory_cleanup'), 'not_attempted')
+          captured = {'stdout': bytearray(), 'stderr': bytearray()}
+          directory = image = report = None
           try:
-              with tempfile.TemporaryDirectory(prefix='t03-hosted-', dir='/tmp') as directory:
-                  root = Path(directory)
-                  os.environ.update(HOME=directory, DOCKER_CONFIG=str(root / 'docker'),
-                                    GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
-                                    GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='https')
-                  report = screen()
-          except Exception as error:
-              sys.exit('FAIL: hosted screening or cleanup: ' + type(error).__name__)
-          # Publish only after the harness, image removal and private-directory cleanup succeed.
-          for row in report:
-              print(json.dumps(row, allow_nan=False, separators=(',', ':')))
+              directory = tempfile.TemporaryDirectory(prefix='t03-hosted-', dir='/tmp')
+              root = Path(directory.name)
+              os.environ.update(HOME=directory.name, DOCKER_CONFIG=str(root / 'docker'),
+                                GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
+                                GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='https')
+              report = screen()
+          except (Exception, SystemExit) as error:
+              outcomes[phase] = failure(error)
+          finally:
+              if image is not None:
+                  try:
+                      run(*DOCKER, 'image', 'rm', image)
+                      outcomes['image_cleanup'] = 'exit=0'
+                  except (Exception, SystemExit) as error:
+                      outcomes['image_cleanup'] = failure(error)
+              if directory is not None:
+                  try:
+                      directory.cleanup()
+                      outcomes['directory_cleanup'] = 'removed'
+                  except (Exception, SystemExit) as error:
+                      outcomes['directory_cleanup'] = failure(error)
+
+          if report is None or outcomes['image_cleanup'] != 'exit=0' or outcomes['directory_cleanup'] != 'removed':
+              print('FAIL: diagnostic only, NOT QUALIFIED', json.dumps(outcomes), flush=True)
+              print('host_checkpoint=' + checkpoint(), 'harness_hint=' + category(), flush=True)
+              sys.exit(1)
+          for line in report:
+              print(line)
           print('HOSTED SYNTHETIC SCREEN ONLY: complete, cleanup succeeded')
           PY
