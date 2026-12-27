@@ -170,6 +170,74 @@ jobs:
               return last
 
 
+          def inner_diagnostics():
+              # Only interpret complete, bounded streams after a failed attachment.
+              # These hints establish neither container exit status nor cleanup.
+              unknown = ('unknown', 'unknown')
+              out, err = bytes(captured['stdout']), bytes(captured['stderr'])
+              if (outcomes['harness'] != 'exit=1' or checkpoint() != 'containerCreated'
+                      or len(out) > MIB or len(err) > 65536 or not out.endswith(b'\n')
+                      or err.rsplit(b'\n', 2)[-2:] != [b'RuntimeError: container attached exit', b'']):
+                  return unknown
+              try:
+                  denied = "python3: can't open file '/probe/test_t03_readonly_probe.py': [Errno 13] Permission denied"
+                  errors = err.decode('utf-8').split('\n')[:-2]
+                  eacces = errors[:1] == [denied]
+                  if eacces:
+                      errors.pop(0)
+                  # Permit only the host traceback between the exact diagnostic and
+                  # the terminal exception. Reject duplicate or conflicting hints.
+                  if errors:
+                      if (errors[0] != 'Traceback (most recent call last):' or len(errors) < 2
+                              or not errors[1].startswith('  File "')
+                              or not all(re.fullmatch(r'  File "[^"]+", line [0-9]+, in .+|    .+', line)
+                                         and "can't open file" not in line and 'Permission denied' not in line
+                                         for line in errors[1:])):
+                          return unknown
+                  lines = out[:-1].split(b'\n', 44)
+                  if len(lines) > 43 or any(not line or b'\r' in line for line in lines):
+                      return unknown
+                  if eacces:
+                      return ('entrypoint_eacces', 'unknown') if len(lines) == 2 else unknown
+
+                  last = json.loads(lines[-1].decode('utf-8'), object_pairs_hook=unique)
+                  stopped = last['stage'] == 'resourceStop'
+                  if stopped:
+                      require(set(last) == {'stage', 'cgroupCpuUsec', 'wallMs'}, 'watchdog record')
+                      integer(last['cgroupCpuUsec'], 0, 2**63 - 1)
+                      duration(last['wallMs'], 95000)
+                      lines.pop()
+                  if len(lines) == 2:
+                      return ('resourceStop', 'unknown') if stopped else unknown
+
+                  # Replay only the normal validator on the prefix. It must request
+                  # another event after checking every supplied milestone. Screened
+                  # cannot be checked without complete, so neither is a checkpoint.
+                  iso = json.loads(lines[2].decode('utf-8'), object_pairs_hook=unique)
+                  require(set(iso) == {'stage', 'limits', 'inputBytes', 'mountWrite', 'inputInventory', 'trustPins'}
+                          and isinstance(iso['inputInventory'], dict) and isinstance(iso['trustPins'], list)
+                          and all(isinstance(pin, str) for pin in iso['trustPins']), 'isolation shape')
+                  limits = iso['limits']
+                  require(set(limits) == {'cpuMax', 'memoryMax', 'swapMax', 'scratchMax', 'uid'}
+                          and isinstance(limits['cpuMax'], list)
+                          and all(type(n) is int for n in [*limits['cpuMax'], limits['swapMax'], limits['uid']]),
+                          'limit shape')
+                  milestone = json.loads(lines[-1].decode('utf-8'), object_pairs_hook=unique) if stopped else last
+                  stage = milestone['stage']
+                  if stage == 'listener' and set(milestone) != {'stage'}:
+                      return unknown
+                  if stage not in ('isolation', 'listener', 'activation', 'cold', 'warm',
+                                   'stalledQuery', 'requestNegatives', 'clock'):
+                      return unknown
+                  try:
+                      evidence(b'\n'.join(lines), image)
+                  except StopIteration:
+                      return ('resourceStop' if stopped else 'unknown', stage)
+              except (Exception, SystemExit):
+                  pass
+              return unknown
+
+
           def failure(error):
               if isinstance(error, OverflowError) and (len(captured['stdout']) > MIB or len(captured['stderr']) > 65536):
                   return 'output_limit'
@@ -200,6 +268,13 @@ jobs:
                   dest.parent.mkdir(parents=True, exist_ok=True)
                   dest.write_bytes(data)
                   require(run(*git, 'hash-object', '--no-filters', str(dest)) == (blob + '\n').encode(), 'raw blob')
+                  if name == 'test_t03_readonly_probe.py':
+                      # COPY preserves the staged mode. UID 1654 needs read access
+                      # to this public entrypoint, not to the private host root.
+                      dest.chmod(0o644)
+                      require(dest.stat().st_mode & 0o7777 == 0o644, 'entrypoint mode')
+                      require(run(*git, 'hash-object', '--no-filters', str(dest)) == (blob + '\n').encode(),
+                              'entrypoint blob after chmod')
                   print('verified', name, blob, flush=True)
 
 
@@ -490,6 +565,8 @@ jobs:
           if report is None or outcomes['image_cleanup'] != 'exit=0' or outcomes['directory_cleanup'] != 'removed':
               print('FAIL: diagnostic only, NOT QUALIFIED', json.dumps(outcomes), flush=True)
               print('host_checkpoint=' + checkpoint(), 'harness_hint=' + category(), flush=True)
+              hint, milestone = inner_diagnostics()
+              print('inner_hint=' + hint, 'inner_checkpoint=' + milestone, flush=True)
               sys.exit(1)
           for line in report:
               print(line)
