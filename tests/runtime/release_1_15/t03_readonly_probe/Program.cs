@@ -447,7 +447,7 @@ internal static class Probe
                 using var db = new Sqlite(path, token, fault);
                 db.RequireQueryOnly();
                 var schema = db.Read("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name <> 'sqlite_autoindex_projection_1'",
-                    4, 1, "SQLITE_SCHEMA");
+                    4, 1, "SQLITE_SCHEMA", overflowReason: "SQLITE_SCHEMA");
                 Require(schema.Count == 1 && schema[0].SequenceEqual(new[] { "table", "projection", "projection", Table }), "SQLITE_SCHEMA");
                 Require(db.TryExecute("CREATE TABLE forbidden (value TEXT)") == 8, "SQLITE_WRITE");
                 values = db.Read("SELECT instrument,time,open,high,low,close,volume FROM projection ORDER BY instrument COLLATE BINARY, time COLLATE BINARY LIMIT 241",
@@ -834,7 +834,8 @@ internal static class Probe
             return result;
         }
 
-        public List<string?[]> Read(string sql, int columns, int limit, string nativeFailure, bool strictText = false)
+        public List<string?[]> Read(string sql, int columns, int limit, string nativeFailure, bool strictText = false,
+            string overflowReason = "ROW_COUNT")
         {
             var rows = new List<string?[]>();
             var rc = sqlite3_prepare_v2(db, sql, -1, out var stmt, IntPtr.Zero);
@@ -845,7 +846,7 @@ internal static class Probe
                 while ((rc = sqlite3_step(stmt)) == 100)
                 {
                     token.ThrowIfCancellationRequested();
-                    Require(rows.Count < limit, "ROW_COUNT");
+                    Require(rows.Count < limit, overflowReason);
                     var row = new string?[columns];
                     for (var i = 0; i < columns; i++)
                     {
