@@ -177,7 +177,7 @@ jobs:
               out, err = bytes(captured['stdout']), bytes(captured['stderr'])
               if (outcomes['harness'] != 'exit=1' or checkpoint() != 'containerCreated'
                       or len(out) > MIB or len(err) > 65536 or not out.endswith(b'\n')
-                      or not err.endswith(b'RuntimeError: container attached exit\n')):
+                      or err.rsplit(b'\n', 2)[-2:] != [b'RuntimeError: container attached exit', b'']):
                   return unknown
               try:
                   denied = "python3: can't open file '/probe/test_t03_readonly_probe.py': [Errno 13] Permission denied"
