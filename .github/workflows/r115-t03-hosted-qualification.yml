@@ -170,72 +170,168 @@ jobs:
               return last
 
 
-          def inner_diagnostics():
-              # Only interpret complete, bounded streams after a failed attachment.
-              # These hints establish neither container exit status nor cleanup.
+          def stderr_diagnostic():
+              # Accept one complete host failure, optionally preceded by exactly one
+              # known inner traceback or the exact interpreter error. Never emit frames.
               unknown = ('unknown', 'unknown')
-              out, err = bytes(captured['stdout']), bytes(captured['stderr'])
-              if (outcomes['harness'] != 'exit=1' or checkpoint() != 'containerCreated'
-                      or len(out) > MIB or len(err) > 65536 or not out.endswith(b'\n')
-                      or err.rsplit(b'\n', 2)[-2:] != [b'RuntimeError: container attached exit', b'']):
+              data = bytes(captured['stderr'])
+              if (len(data) > 65536 or data.rsplit(b'\n', 2)[-2:] != [b'RuntimeError: container attached exit', b'']
+                      or b'\r' in data or b'\0' in data):
                   return unknown
               try:
-                  denied = "python3: can't open file '/probe/test_t03_readonly_probe.py': [Errno 13] Permission denied"
-                  errors = err.decode('utf-8').split('\n')[:-2]
-                  eacces = errors[:1] == [denied]
-                  if eacces:
-                      errors.pop(0)
-                  # Permit only the host traceback between the exact diagnostic and
-                  # the terminal exception. Reject duplicate or conflicting hints.
-                  if errors:
-                      if (errors[0] != 'Traceback (most recent call last):' or len(errors) < 2
-                              or not errors[1].startswith('  File "')
-                              or not all(re.fullmatch(r'  File "[^"]+", line [0-9]+, in .+|    .+', line)
-                                         and "can't open file" not in line and 'Permission denied' not in line
-                                         for line in errors[1:])):
-                          return unknown
-                  lines = out[:-1].split(b'\n', 44)
-                  if len(lines) > 43 or any(not line or b'\r' in line for line in lines):
-                      return unknown
-                  if eacces:
-                      return ('entrypoint_eacces', 'unknown') if len(lines) == 2 else unknown
+                  lines = data.decode('utf-8').split('\n')[:-2]
+              except UnicodeError:
+                  return unknown
+              header = 'Traceback (most recent call last):'
+              denied = "python3: can't open file '/probe/test_t03_readonly_probe.py': [Errno 13] Permission denied"
 
-                  last = json.loads(lines[-1].decode('utf-8'), object_pairs_hook=unique)
-                  stopped = last['stage'] == 'resourceStop'
-                  if stopped:
-                      require(set(last) == {'stage', 'cgroupCpuUsec', 'wallMs'}, 'watchdog record')
-                      integer(last['cgroupCpuUsec'], 0, 2**63 - 1)
-                      duration(last['wallMs'], 95000)
-                      lines.pop()
-                  if len(lines) == 2:
-                      return ('resourceStop', 'unknown') if stopped else unknown
+              def trace(block):
+                  if len(block) < 2 or block[0] != header or not block[1].startswith('  File "'):
+                      return False
+                  return all(re.fullmatch(r'  File "[^"]+", line [0-9]+, in .+|    .+', line)
+                             and not any(token in line for token in
+                                       ("can't open file", 'Permission denied', 'RuntimeError:', 'TimeoutError:', header))
+                             for line in block[1:])
 
-                  # Replay only the normal validator on the prefix. It must request
-                  # another event after checking every supplied milestone. Screened
-                  # cannot be checked without complete, so neither is a checkpoint.
-                  iso = json.loads(lines[2].decode('utf-8'), object_pairs_hook=unique)
-                  require(set(iso) == {'stage', 'limits', 'inputBytes', 'mountWrite', 'inputInventory', 'trustPins'}
-                          and isinstance(iso['inputInventory'], dict) and isinstance(iso['trustPins'], list)
-                          and all(isinstance(pin, str) for pin in iso['trustPins']), 'isolation shape')
-                  limits = iso['limits']
-                  require(set(limits) == {'cpuMax', 'memoryMax', 'swapMax', 'scratchMax', 'uid'}
-                          and isinstance(limits['cpuMax'], list)
-                          and all(type(n) is int for n in [*limits['cpuMax'], limits['swapMax'], limits['uid']]),
-                          'limit shape')
-                  milestone = json.loads(lines[-1].decode('utf-8'), object_pairs_hook=unique) if stopped else last
-                  stage = milestone['stage']
-                  if stage == 'listener' and set(milestone) != {'stage'}:
-                      return unknown
-                  if stage not in ('isolation', 'listener', 'activation', 'cold', 'warm',
-                                   'stalledQuery', 'requestNegatives', 'clock'):
-                      return unknown
+              if not lines or trace(lines):
+                  return 'host', 'container_attached_exit'
+              if lines[0] == denied and (len(lines) == 1 or trace(lines[1:])):
+                  return 'interpreter', 'entrypoint_eacces'
+              if lines.count(header) != 2:
+                  return unknown
+              boundary = lines.index(header, 1)
+              if not trace(lines[:boundary-1]) or not trace(lines[boundary:]):
+                  return unknown
+              reasons = {
+                  'RuntimeError: activation outcome for v1': 'activation_v1',
+                  'RuntimeError: activation outcome for v2': 'activation_v2',
+                  'RuntimeError: unexpected probe phase': 'probe_phase',
+                  'RuntimeError: probe exit': 'probe_exit',
+                  'RuntimeError: TLS liveness': 'tls_liveness',
+                  'RuntimeError: cold process-to-ready deadline': 'cold_deadline',
+                  'RuntimeError: query wall or response cap': 'query_limit',
+                  'RuntimeError: warm projection parity': 'warm_parity',
+                  'RuntimeError: warm p95 over 250 ms': 'warm_p95',
+                  'RuntimeError: stalled query did not terminate': 'stalled_query',
+                  'RuntimeError: 0.5 CPU cgroup limit': 'cpu_limit',
+                  'RuntimeError: 256 MiB cgroup limit': 'memory_limit',
+                  'RuntimeError: mounts are not read-only': 'mounts',
+                  'RuntimeError: isolated network': 'network',
+                  'RuntimeError: scratch tmpfs cap': 'scratch_limit',
+                  'RuntimeError: budget handoff': 'budget',
+                  'RuntimeError: memory breach': 'memory_breach',
+                  'RuntimeError: cumulative cgroup CPU limit': 'cpu_budget',
+                  'TimeoutError: wall deadline': 'wall_deadline',
+              }
+              reason = reasons.get(lines[boundary-1])
+              return ('inner_traceback', reason) if reason else unknown
+
+
+          def stdout_diagnostic():
+              # Replay at most 43 bounded prefixes through the unchanged success
+              # validator. Only a request for the NEXT row validates a prefix. The
+              # screened/complete pair is checked together and never credited singly.
+              last = 'unknown'
+              raw = bytes(captured['stdout'])
+              if len(raw) > MIB:
+                  return last, 'unknown', 'overflow'
+              parts = raw.split(b'\n', 44)
+              stages = ('prepared', 'containerCreated', 'isolation', 'listener', 'activation', 'cold',
+                        'warm', 'stalledQuery', 'requestNegatives', 'clock', 'screened', 'complete', 'resourceStop')
+              checks = {
+                  'FAIL: timing': 'timing', 'FAIL: integer measurement': 'measurement',
+                  'FAIL: warm group': 'warm_group', 'FAIL: sample count': 'sample_count',
+                  'FAIL: per-group p95': 'p95_consistency', 'FAIL: stall': 'stall',
+                  'FAIL: activation disposition': 'activation_disposition',
+                  'FAIL: validation time rollback': 'rollback', 'FAIL: isolation': 'isolation',
+                  'FAIL: transfer outcome': 'transfer_outcome', 'FAIL: scripted transfer': 'scripted_transfer',
+                  'FAIL: delivery order or duration': 'delivery', 'FAIL: duplicate JSON key': 'duplicate_key',
+              }
+              pending = False
+              for index, line in enumerate(parts):
+                  if index == len(parts) - 1:
+                      if line:
+                          return last, 'unknown', 'truncated'
+                      return (last, 'screened', 'incomplete_pair') if pending else (last, 'unknown', 'unknown')
+                  if index == 43:
+                      return last, 'unknown', 'row_limit'
+                  stage = 'unknown'
                   try:
-                      evidence(b'\n'.join(lines), image)
-                  except StopIteration:
-                      return ('resourceStop' if stopped else 'unknown', stage)
-              except (Exception, SystemExit):
-                  pass
-              return unknown
+                      text = line.decode('utf-8')
+                      require(text and text.splitlines() == [text], 'framing')
+                      row = json.loads(text, object_pairs_hook=unique)
+                      if row['stage'] not in stages:
+                          return last, stage, 'unknown_stage'
+                      stage = row['stage']
+                      if stage == 'resourceStop':
+                          require(index >= 2 and not pending and index == len(parts)-2 and not parts[-1]
+                                  and set(row) == {'stage', 'cgroupCpuUsec', 'wallMs'}, 'watchdog record')
+                          integer(row['cgroupCpuUsec'], 0, 2**63 - 1)
+                          duration(row['wallMs'], 95000)
+                          return last, stage, 'watchdog'
+                      if index < 2:
+                          require(len(line) <= 1024, 'host size')
+                          if index == 0:
+                              require(set(row) == {'stage', 'revision', 'imageId', 'inputBytes', 'wallMs'}
+                                      and row['revision'] == REV and row['imageId'] == image, 'binding')
+                          else:
+                              require(set(row) == {'stage', 'wallMs'}, 'creation')
+                      if stage == 'isolation':
+                          limits = row['limits']
+                          require(set(row) == {'stage', 'limits', 'inputBytes', 'mountWrite', 'inputInventory', 'trustPins'}
+                                  and isinstance(row['inputInventory'], dict) and isinstance(row['trustPins'], list)
+                                  and all(isinstance(pin, str) for pin in row['trustPins']), 'isolation shape')
+                          require(set(limits) == {'cpuMax', 'memoryMax', 'swapMax', 'scratchMax', 'uid'}
+                                  and isinstance(limits['cpuMax'], list)
+                                  and all(type(n) is int for n in [*limits['cpuMax'], limits['swapMax'], limits['uid']]),
+                                  'limit shape')
+                      if stage == 'listener':
+                          require(set(row) == {'stage'}, 'listener shape')
+                      try:
+                          evidence(b'\n'.join(parts[:index+1]), image)
+                      except StopIteration:
+                          pending = stage == 'screened'
+                          if not pending:
+                              last = stage
+                          continue
+                      # A complete prefix is still only diagnostic on a failed run.
+                      if index != len(parts) - 2 or parts[-1]:
+                          return 'complete', 'unknown', 'trailing'
+                      return 'complete', 'unknown', 'unknown'
+                  except SystemExit as error:
+                      if error.code.startswith('FAIL: missing or unexpected '):
+                          return last, stage, 'stage_order'
+                      if pending:
+                          return last, 'completion_pair', 'validation'
+                      return last, stage, checks.get(error.code, 'validation')
+                  except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
+                      return last, 'completion_pair' if pending else stage, 'malformed'
+              return last, 'unknown', 'unknown'
+
+
+          def inner_diagnostics():
+              # Legacy paired hints still require unambiguous, matching streams.
+              # Independent prefix evidence survives unknown or malformed stderr.
+              unknown = ('unknown', 'unknown')
+              if outcomes['harness'] == 'not_attempted':
+                  return unknown
+              origin, reason = stderr_diagnostic() if outcomes['harness'] == 'exit=1' else unknown
+              last, rejected, check = stdout_diagnostic()
+              if origin == 'interpreter' and (last != 'containerCreated' or check != 'unknown'):
+                  origin, reason = unknown
+              print('stderr_origin=' + origin, 'stderr_reason=' + reason,
+                    'stdout_prefix=' + last, 'rejected_stage=' + rejected, 'rejected_check=' + check)
+              if origin == 'unknown' or checkpoint() != 'containerCreated':
+                  return unknown
+              if origin == 'interpreter':
+                  return 'entrypoint_eacces', 'unknown'
+              if last == 'complete' or (check != 'watchdog' and rejected == 'resourceStop'):
+                  return unknown
+              if check in ('overflow', 'truncated', 'row_limit', 'malformed', 'unknown_stage',
+                           'stage_order', 'validation', 'duplicate_key', 'incomplete_pair'):
+                  return unknown
+              milestone = 'unknown' if last in ('prepared', 'containerCreated') else last
+              return ('resourceStop' if check == 'watchdog' else 'unknown', milestone)
 
 
           def failure(error):
