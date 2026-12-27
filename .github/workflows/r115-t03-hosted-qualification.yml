@@ -35,13 +35,13 @@ jobs:
           import tempfile
           import time
 
-          REV = 'cdf09cb9e26738e90fa6bb57536ff5cfd15fc45e'
+          REV = 'fd29aee3dc2d46966a825440fa185c7f9b57d9d6'
           URL = 'https://github.com/samuel-santos-engineer/AIQuantTradingResearch.git'
           BASE = 'tests/runtime/release_1_15/'
           FILES = {
               't03_readonly_probe/Dockerfile': 'ba8688c5c0cfb1b66b59ccb855661f912ea62cea',
               't03_readonly_probe/T03ReadOnlyProbe.csproj': 'e1ba12252a03ad26c31e08977650b41b7451f94e',
-              't03_readonly_probe/Program.cs': '8a6d859b426880f256a5014c5a7d755c420a5336',
+              't03_readonly_probe/Program.cs': '4a0453510b313579698970c829df63a65f141b5d',
               'test_t03_readonly_probe.py': '45bae5e3fce9fc7df01900f6def689d29678baca',
           }
           DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
