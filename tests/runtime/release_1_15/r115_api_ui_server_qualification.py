@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 import uuid
@@ -94,7 +95,7 @@ def remaining():
     return seconds
 
 
-def run(*args, data=None, limit=30, accept=(0,)):
+def run(*args, data=None, limit=30, accept=(0,), raw=False):
     if phase == 'cleanup':
         remaining()
         limit = min(limit, 1.5)
@@ -114,7 +115,8 @@ def run(*args, data=None, limit=30, accept=(0,)):
                 proc.wait()
         check(proc.returncode in accept and output.tell() <= 4*MIB)
         output.seek(0)
-        return output.read().decode().strip()
+        text = output.read().decode()
+        return text if raw else text.strip()
 
 
 def inspect(kind, name):
@@ -123,9 +125,80 @@ def inspect(kind, name):
     return records[0]
 
 
+# Ordinary, same-UID exec only. A worker keeps sampling during blocking reads,
+# waits and API probes. The existing half-second alarm checks its heartbeat.
+watch = None
+peak_kib = 0
+
+
+def live_size(name):
+    raw = run('exec', name, 'du', '-sk', '--', '/private/data', limit=2, raw=True)
+    match = re.fullmatch(r'([1-9][0-9]{0,4})\t/private/data\n', raw)
+    check(match and int(match[1]) <= 65536)
+    return int(match[1])
+
+
+class StoreWatch:
+    def __init__(self, name, started):
+        self.name = name
+        self.last = started
+        self.stop = threading.Event()
+        self.worker = threading.Thread(target=self.loop)
+        self.sample()
+        self.worker.start()
+
+    def sample(self):
+        global peak_kib
+        began = time.monotonic()
+        amount = live_size(self.name)
+        check(time.monotonic() - self.last <= 5)
+        peak_kib = max(peak_kib, amount)
+        self.last = began
+
+    def loop(self):
+        try:
+            while not self.stop.wait(1):
+                self.sample()
+        except BaseException:
+            self.failed = True
+
+    def healthy(self):
+        check(not getattr(self, 'failed', False) and time.monotonic() - self.last <= 5)
+
+    def close(self):
+        self.stop.set()
+        self.worker.join(3)
+        check(not self.worker.is_alive())
+        self.healthy()
+        self.sample()
+
+
+def activate(name):
+    global watch
+    check(watch is None)
+    began = time.monotonic()
+    run('start', name, limit=4)
+    watch = StoreWatch(name, began)
+
+
+def deactivate(name, abrupt=False):
+    global watch
+    check(watch.name == name)
+    watch.close()
+    if abrupt:
+        run('kill', '--signal', 'KILL', name)
+    else:
+        run('stop', '-t', '5', name)
+    check(finished(name))
+    watch.healthy()
+    watch = None
+
+
 def monitor(*_):
     remaining()
     if phase != 'cleanup':
+        if watch is not None:
+            watch.healthy()
         control = ROOT.parent/'control'
         check(not (control/'failed').exists())
         check(0 <= time.monotonic() - float((control/'pulse').read_text()) <= 12)
@@ -620,8 +693,10 @@ def server(which, name=research):
            '-e', 'AIQ_RESEARCH_API_KEY', '-e', 'DOTNET_PROCESSOR_COUNT=1',
            '-e', 'AIQ_RESEARCH_PRIVATE_DIRECTORY=/private/data', '-e', 'AIQ_RESEARCH_TLS_PFX=/tls/server.pfx',
            images['research'])
-    run('start', name)
-    if primary:
+    if not primary:
+        run('start', name)
+    else:
+        activate(name)
         resource_check(name, 'research')
         check(run('exec', name, 'stat', '-c', '%u:%g %a', '/private/data', '/private/data/research.sqlite',
                   '/private/data/watermark.json').splitlines() == ['1654:1654 700', '1654:1654 600', '1654:1654 600'])
@@ -637,17 +712,15 @@ def check_logs(name):
 def lifecycle(action):
     global current
     if action == 'stop':
-        run('stop', '-t', '5', research)
-        check(finished(research))
+        deactivate(research)
         return
     if action == 'start':
-        run('start', research)
+        activate(research)
         resource_check(research, 'research')
         check(api_check() == initial)
         return
     check(action in ('revised', 'expired', 'private'))
-    run('stop', '-t', '5', research)
-    check(finished(research))
+    deactivate(research)
     check_logs(research)
     remove('container', research)
     server(action)
@@ -662,6 +735,106 @@ def lifecycle(action):
     else:
         check(next_state == initial)
     current = next_state
+
+
+# Fixed stderr from research-bootstrap.sh and ResearchSnapshotEndpoint.RunAsync.
+# Docker's local log retains both starts of the same contender.
+OPENING = ('Research bootstrap startup. stage=BOOTSTRAP_ENTRY\n' +
+           ''.join('Research snapshot startup. stage=' + stage + '\n'
+                   for stage in ('CONFIGURATION', 'TRANSPORT', 'TLS', 'STORAGE')))
+REJECTION = OPENING + 'Research snapshot service unavailable. stage=STORAGE\n'
+SERVING = (OPENING + 'Research snapshot startup. stage=LISTENER\n'
+           'Research snapshot startup. stage=SERVING\nResearch snapshot listener started.\n')
+
+
+def verify_server(name, status):
+    meta = inspect('container', name)
+    cfg, host, state = meta['Config'], meta['HostConfig'], meta['State']
+    check(meta['Name'] == '/' + name and cfg['Labels']['aiq.owner'] == OWNER)
+    check(re.fullmatch('[0-9a-f]{64}', meta['Id']) and meta['Image'] == images['research'])
+    check(cfg['User'] == '1654:1654' and meta['Path'] == '/bin/sh' and meta['Args'] == ['/app/research-bootstrap.sh'])
+    check(host['NetworkMode'] == (OWNER if name == research else 'none'))
+    check(host['ReadonlyRootfs'] and not host['Privileged'] and not host['CapAdd'] and 'ALL' in host['CapDrop'])
+    check('no-new-privileges' in host['SecurityOpt'] and not host['PortBindings'])
+    check(host['Memory'] == host['MemorySwap'] == 256*MIB and host['NanoCpus'] == 10**9 and host['PidsLimit'] == 128)
+    mounts = meta['Mounts']
+    check(len(mounts) == 2 and all(v['Type'] == 'volume' and v['Driver'] == 'local' for v in mounts))
+    check({v['Destination']: (v['Name'], v['RW']) for v in mounts} ==
+          {'/private': (OWNER+'-private', True), '/tls': (OWNER+'-tls', False)})
+    env = sorted(x for x in cfg['Env'] if x.startswith(('AIQ_', 'DOTNET_PROCESSOR_COUNT=')))
+    check(env == sorted(['AIQ_RESEARCH_PRIVATE_DIRECTORY=/private/data', 'AIQ_RESEARCH_TLS_PFX=/tls/server.pfx',
+                         'AIQ_RESEARCH_BIND_ADDRESS=0.0.0.0', 'AIQ_RESEARCH_API_KEY='+service_key,
+                         'DOTNET_PROCESSOR_COUNT=1']))
+    check(state['Status'] == status and state['Running'] == (status == 'running'))
+    check(not state['Error'] and not state['OOMKilled'] and meta['RestartCount'] == 0)
+    if status == 'running':
+        check(state['Pid'] > 0 and state['StartedAt'])
+    return meta['Id'], state['StartedAt'], state['Pid'], state['ExitCode']
+
+
+def ownership(name):
+    # In the private PID namespace verify the actual PID 1 whole-file exclusive
+    # flock on the mounted writer.lock inode, and the production TCP listener.
+    dev = run('exec', name, 'stat', '-c', '%Hd:%Ld:%i', '/private/data/writer.lock')
+    check(re.fullmatch('[0-9]+:[0-9]+:[1-9][0-9]*', dev))
+    major, minor, inode = map(int, dev.split(':'))
+    locks = run('exec', name, 'cat', '/proc/locks')
+    target = '%02x:%02x:%d' % (major, minor, inode)
+    rows = [row.split() for row in locks.splitlines() if target in row.split()]
+    check(len(rows) == 1 and rows[0][1:] ==
+          ['FLOCK', 'ADVISORY', 'WRITE', '1', target, '0', 'EOF'])
+    sockets = run('exec', name, 'cat', '/proc/net/tcp')
+    check(sum(line.split()[1:4] == ['00000000:CDFB', '00000000:0000', '0A']
+              for line in sockets.splitlines()) == 1)
+    return dev
+
+
+def writer_control():
+    contender = OWNER + '-contender'
+    for suffix in ('private', 'tls'):
+        name = OWNER + '-' + suffix
+        volume_meta = inspect('volume', name)
+        check(('volume', name) in owned and volume_meta['Name'] == name)
+        check(volume_meta['Driver'] == 'local' and volume_meta['Labels']['aiq.owner'] == OWNER)
+    primary = verify_server(research, 'running')
+    lock = ownership(research)
+    server('private', contender)
+    check(run('wait', contender, limit=15) == '1' and finished(contender))
+    rejected = verify_server(contender, 'exited')
+    check(rejected[3] == 1 and rejected[0] != primary[0])
+    check(run('logs', contender, raw=True) == REJECTION)
+    check(verify_server(research, 'running') == primary and ownership(research) == lock)
+    check(api_check() == initial)
+    check(verify_server(research, 'running') == primary and ownership(research) == lock)
+
+    # No network attachment for the contender. Require the same inode and
+    # listener locally, then check both authenticated snapshots on restoration.
+    deactivate(research)
+    stopped = verify_server(research, 'exited')
+    check(stopped[:2] == primary[:2] and stopped[3] == 0)
+    activate(contender)
+    positive = verify_server(contender, 'running')
+    check(positive[0] == rejected[0] and positive[1] != rejected[1])
+    end = time.monotonic() + 15
+    while True:
+        logs = run('logs', contender, raw=True, limit=3)
+        check(time.monotonic() <= end and logs.startswith(REJECTION) and (REJECTION + SERVING).startswith(logs))
+        if logs == REJECTION + SERVING:
+            break
+        time.sleep(.25)
+    check(ownership(contender) == lock and verify_server(research, 'exited') == stopped)
+    check(verify_server(contender, 'running') == positive)
+    deactivate(contender)
+    done = verify_server(contender, 'exited')
+    check(done[:2] == positive[:2] and done[3] == 0)
+    check(run('logs', contender, raw=True) == REJECTION + SERVING)
+    activate(research)
+    resource_check(research, 'research')
+    check(api_check() == initial and ownership(research) == lock)
+    restored = verify_server(research, 'running')
+    check(restored[0] == primary[0] and restored[1] != primary[1])
+    check(verify_server(contender, 'exited') == done)
+    return contender
 
 
 def screen():
@@ -703,13 +876,11 @@ def screen():
     server_matrix()
     phase = 'rollback_restart'
     lifecycle('private')
-    run('kill', '--signal', 'KILL', research)
-    run('start', research)
+    deactivate(research, abrupt=True)
+    activate(research)
     check(api_check() == initial)
-    contender = OWNER + '-contender'
-    server('private', contender)
-    check(run('wait', contender, limit=15) == '1' and finished(contender))
-    check(api_check() == initial)
+    phase = 'writer_control'
+    contender = writer_control()
     stats = run('stats', '--no-stream', '--format', '{{json .}}', research, ui)
     samples = [json.loads(line) for line in stats.splitlines()]
     check(len(samples) == 2 and {x['Name'] for x in samples} == {research, ui})
@@ -724,6 +895,8 @@ def screen():
     for name, role in ((research, 'research'), (ui, 'ui')):
         resource_check(name, role)
         check(not finished(name))
+    deactivate(research)
+    emit('live_store_peak_kib=%d' % peak_kib)
     emit('rollback=PASS abrupt_restart=PASS writer_exclusion=PASS log_check=PASS')
 
 
@@ -812,6 +985,10 @@ except BaseException:
     emit('FAIL phase=' + phase)
 finally:
     signal.setitimer(signal.ITIMER_REAL, 0)
+    if watch is not None:
+        success = False
+        watch.stop.set()
+        watch.worker.join(3)
     phase = 'cleanup'
     deadline = min(time.monotonic()+115, START+1785)
     clean = False
