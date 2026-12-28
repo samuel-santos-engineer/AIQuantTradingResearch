@@ -20,14 +20,136 @@ jobs:
           [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
           umask 077
           root=$(mktemp -d)
-          trap 'rm -rf -- "$root"; test ! -e "$root"' EXIT
           export start=$(date +%s)
-          cd "$root"
-          env -i HOME="$root" PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+          control="$root/control"
+          mkdir "$control" "$root/source"
+          # Sample before fetch and through checkout removal. Never grant the sampler
+          # elevated access. Refuse unobservable storage rather than subtract host frees.
+          env -i PATH=/usr/bin:/bin HOME="$root" python3 -IB - "$root" <<'DISKPY' &
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import time
+
+          root = Path(sys.argv[1])
+          control = root/'control'
+          limit = 8 * 1024**3
+
+
+          def require(value):
+              if not value:
+                  raise ValueError('storage')
+
+
+          def command(*args):
+              return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=5).decode().strip()
+
+
+          def topology():
+              docker = ['docker', '--host', 'unix:///var/run/docker.sock']
+              info = json.loads(command(*docker, 'info', '--format', '{{json .}}'))
+              # Only the embedded builder and classic local layer store. No remote
+              # builder, external snapshotter, volume plugin or separate content drive.
+              require(info['DockerRootDir'] == '/var/lib/docker' and info['Driver'] == 'overlay2')
+              require(info['OSType'] == 'linux')
+              builder = command(*docker, 'buildx', 'inspect', 'default', '--format', '{{.Driver}}')
+              require(builder == 'docker')
+              paths = [root, Path('/var/lib/docker'), Path('/var/lib/containerd')]
+              # Reject separate mounts under the stores, including alternate
+              # volume backends, before starting any pull, build or checkout.
+              for row in Path('/proc/self/mountinfo').read_text().splitlines():
+                  target = Path(row.split()[4])
+                  require(not any(path in target.parents for path in paths))
+              devices = {}
+              for path in paths:
+                  require(path.resolve(strict=True) == path)
+                  require(command('stat', '-f', '-c', '%T', str(path)) in ('ext2/ext3', 'xfs'))
+                  devices.setdefault(path.stat().st_dev, []).append(path)
+              require(len(devices) == 1)
+              fs = os.statvfs(root)
+              require(fs.f_bavail * fs.f_frsize >= limit)
+              return devices
+
+
+          def charge(devices):
+              # The whole backing filesystem is an upper bound even for opaque private
+              # directories. Where it is too large, require complete allocated-block
+              # enumeration of every storage root. Charge pre-existing data too.
+              total = 0
+              for device, paths in devices.items():
+                  require(all(p.stat().st_dev == device for p in paths))
+                  fs = os.statvfs(paths[0])
+                  used = (fs.f_blocks - fs.f_bfree) * fs.f_frsize
+                  require(used >= 0 and fs.f_frsize > 0)
+                  if used >= limit:
+                      used = 0
+                      for path in paths:
+                          row = command('du', '-s', '-B1', '--', str(path))
+                          size, location = row.split('\t')
+                          require(location == str(path) and size.isdecimal() and int(size) > 0)
+                          used += int(size)
+                  total += used
+              # Margin for transient CLI output and control files.
+              require(total + 64 * 1024**2 < limit)
+              return total
+
+
+          try:
+              devices = topology()
+              high = 0
+              while True:
+                  final = (control/'done').exists()
+                  try:
+                      high = max(high, charge(devices))
+                      (control/'pending').write_text(str(time.monotonic()))
+                      (control/'pending').replace(control/'pulse')
+                  except Exception:
+                      (control/'failed').touch()
+                      if not (control/'pulse').exists():
+                          raise
+                  if final:
+                      require(not (control/'failed').exists())
+                      print('P1 disk_sample_high_bytes=%d' % high, flush=True)
+                      break
+                  time.sleep(.5)
+          except BaseException:
+              (control/'failed').touch()
+              sys.exit(1)
+          DISKPY
+          sampler=$!
+          finish() {
+            status=$?
+            trap - EXIT
+            cd /
+            rm -rf -- "$root/source" || status=1
+            test ! -e "$root/source" || status=1
+            touch "$control/done" || status=1
+            wait "$sampler" || status=1
+            rm -rf -- "$root" || status=1
+            test ! -e "$root" || status=1
+            if [[ $status == 0 ]]; then
+              echo 'P1 hosted_synthetic_only=PASS cleanup=PASS PUBLIC_RUNTIME_VERIFIED=False'
+            else
+              echo 'P1 failed or storage unsupported'
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+          for i in {1..200}; do
+            [[ ! -e "$control/failed" ]] && kill -0 "$sampler" || exit 1
+            [[ ! -s "$control/pulse" ]] || break
+            sleep .1
+          done
+          test -s "$control/pulse"
+          cd "$root/source"
+          env -i HOME="$root" TMPDIR="$root" PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
             timeout 60 bash -euc '
               git init -q
               git -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/samuel-santos-engineer/AIQuantTradingResearch.git refs/heads/main
               test "$(git rev-parse FETCH_HEAD)" = "$1"
+              test ! -e ../control/failed
               git checkout -q --detach FETCH_HEAD
               test -z "$(git status --porcelain)"
               git diff --exit-code --quiet "$1"
@@ -40,12 +162,13 @@ jobs:
               test "$(git rev-parse HEAD:global.json)" = 7c4408ac72bfb281061aa87f04df9bdf57df55df
               test "$(git rev-parse HEAD:favicon.ico)" = 17861a83b7792bdf527db34c644034f46af3996f
               test "$(git rev-parse HEAD:tests/AIQuantTradingResearch.Infrastructure.Tests)" = 307e9042e0e1e4da0ab9a4b45484fb855a188c2c
-              test "$(git rev-parse HEAD:eng/docker/release-1.15/Invoke-Wp07DualContainerQualification.ps1)" = 5dc3ef8cc5efcb4db0d7f5b7dc32788c229a2749
-              test "$(git rev-parse HEAD:tests/runtime/release_1_15/wp07_browser_qualification.py)" = 0cbdd37e1786791d6c0b5fa3cc2f92114d0b19d8
+              test "$(git rev-parse HEAD:eng/docker/release-1.15/Invoke-Wp07DualContainerQualification.ps1)" = f3b100332611843b5614571569cc77148b84e3e9
+              test "$(git rev-parse HEAD:tests/runtime/release_1_15/wp07_browser_qualification.py)" = f97b704631e6f380f6d8cec41fcac06a9630158c
               test "$(git rev-parse HEAD:tests/runtime/release_1_15/p1_dependency_locks.json)" = 09f070cf189fd057e103b2bf56209f7b85660557
             ' bash "$GITHUB_SHA" >/dev/null 2>&1
+          test ! -e "$control/failed" && kill -0 "$sampler" || exit 1
           echo "revision=$GITHUB_SHA"
-          env -i PATH=/usr/bin:/bin HOME="$root" LC_ALL=C.UTF-8 python3 -IB - "$start" <<'PY'
+          env -i PATH=/usr/bin:/bin HOME="$root" TMPDIR="$root" LC_ALL=C.UTF-8 python3 -IB - "$start" <<'PY'
           from pathlib import Path
           launcher = Path('eng/docker/release-1.15/Invoke-Wp07DualContainerQualification.ps1')
           source = launcher.read_text(encoding='utf-8')

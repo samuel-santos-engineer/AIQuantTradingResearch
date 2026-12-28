@@ -244,30 +244,69 @@ def paired_matrix(browser, opener, port_number, url, lifecycle, result):
         control.ws.close()
 
 
+def renderer_proof(root, pid, launcher):
+    """Compare one live renderer with the actual Chrome parent, not with a container flag."""
+    def read_status(number):
+        fields = {}
+        for line in (root/str(number)/'status').read_text().splitlines():
+            name, sep, value = line.partition(':')
+            assert sep and name not in fields
+            fields[name] = value.split()
+        assert fields['Pid'] == [str(number)]
+        return fields
+
+    def limits(fields):
+        assert fields['Uid'] == ['12003'] * 4
+        assert fields['NoNewPrivs'] == ['1'] and fields['Seccomp'] == ['2']
+        count, = fields['Seccomp_filters']
+        assert count.isdecimal() and int(count) > 0
+        return int(count)
+
+    def namespaces(number):
+        return tuple((root/str(number)/'ns'/name).stat().st_ino for name in ('pid', 'net'))
+
+    parent = read_status(launcher)
+    child = read_status(pid)
+    assert limits(child) > limits(parent)
+    assert parent['NSpid'] == [str(launcher)]
+    assert child['NSpid'][0] == str(pid) and len(child['NSpid']) > 1
+    assert all(x.isdecimal() and int(x) > 0 for x in child['NSpid'])
+    assert all(a > 0 and b > 0 and a != b for a, b in zip(namespaces(launcher), namespaces(pid)))
+    for _ in range(16):
+        ppid, = child['PPid']
+        if ppid == str(launcher):
+            return
+        assert ppid.isdecimal() and int(ppid) > 1
+        child = read_status(int(ppid))
+    raise AssertionError('Unrelated renderer')
+
+
 def sandbox_status(browser, process):
-    # Verify a live renderer and Chrome's own sandbox diagnostics, not just launch flags.
+    import re
     browser.call('Page.navigate', url='chrome://sandbox/')
     status = wait_for(lambda: browser.js('document.body.innerText') if
                       browser.js("document.body.innerText.includes('Seccomp-BPF')") else None, seconds=10)
-    import re
     for feature in ('PID namespaces', 'Network namespaces', 'Seccomp-BPF sandbox'):
-        assert re.search(feature + r'\s+Yes\b', status)
+        # Chrome also reports a distinct TSYNC row. Never accept two answers for one capability.
+        rows = [line.strip() for line in status.splitlines()
+                if feature.casefold() in line.casefold() and not
+                re.fullmatch(r'Seccomp-BPF sandbox supports TSYNC\s+(Yes|No)', line.strip())]
+        assert len(rows) == 1 and re.fullmatch(re.escape(feature) + r'\s+Yes', rows[0])
     browser.call('Page.navigate', url='data:text/html,<title>renderer-ready</title>')
     wait_for(lambda: browser.js('document.title') == 'renderer-ready', seconds=5)
     assert process.poll() is None and os.getuid() == 12003
+    root = Path('/proc')
     renderers = 0
-    for entry in Path('/proc').glob('[0-9]*'):
-        try:
-            cmd = (entry/'cmdline').read_bytes().split(b'\0')
-            if b'--type=renderer' not in cmd:
-                continue
-            info = (entry/'status').read_text()
-            assert b'--no-sandbox' not in cmd and 'Seccomp:\t2' in info and 'NoNewPrivs:\t1' in info
-            assert len(next(line for line in info.splitlines() if line.startswith('NSpid:')).split()) >= 3
-            renderers += 1
-        except FileNotFoundError:
+    for entry in root.glob('[0-9]*'):
+        cmd = (entry/'cmdline').read_bytes().split(b'\0')
+        if b'--type=renderer' not in cmd:
             continue
-    assert renderers
+        assert not any(x.startswith((b'--no-sandbox', b'--disable-seccomp-filter-sandbox',
+                                     b'--disable-namespace-sandbox')) for x in cmd)
+        renderer_proof(root, int(entry.name), process.pid)
+        assert (entry/'cmdline').read_bytes().split(b'\0') == cmd
+        renderers += 1
+    assert renderers and process.poll() is None
 
 
 def external_main():

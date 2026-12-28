@@ -267,7 +267,7 @@ DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
 START = time.monotonic() - (time.time() - int(sys.argv[1]))
 MIB = 1024**2
 owned = []
-pulled = []
+pulled = {}
 images = {}
 phase = 'admission'
 bounded = []
@@ -319,11 +319,15 @@ def remaining():
 
 
 def run(*args, data=None, limit=30, accept=(0,)):
+    if phase == 'cleanup':
+        remaining()
+        limit = min(limit, 1.5)
     env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LC_ALL') if k in os.environ}
     for key in ('AIQ_RESEARCH_API_KEY', 'AIQ_P1_KEY_HASH'):
         if args[0] == 'create' and key in args:
             env[key] = os.environ[key]
-    with tempfile.TemporaryFile(dir=scratch) as output:
+    env['TMPDIR'] = str(scratch)
+    with tempfile.NamedTemporaryFile(dir=scratch) as output:
         proc = subprocess.Popen(DOCKER + list(args), env=env, stdin=subprocess.PIPE if data else subprocess.DEVNULL,
                                 stdout=output, stderr=subprocess.STDOUT if args[0] == "logs" else subprocess.DEVNULL, start_new_session=True)
         try:
@@ -338,13 +342,17 @@ def run(*args, data=None, limit=30, accept=(0,)):
 
 
 def inspect(kind, name):
-    return json.loads(run(kind, 'inspect', name))[0]
+    records = json.loads(run(kind, 'inspect', name))
+    check(type(records) is list and len(records) == 1 and type(records[0]) is dict)
+    return records[0]
 
 
 def monitor(*_):
     remaining()
     if phase != 'cleanup':
-        check(initial_free - shutil.disk_usage(ROOT).free < disk_budget)
+        control = ROOT.parent/'control'
+        check(not (control/'failed').exists())
+        check(0 <= time.monotonic() - float((control/'pulse').read_text()) <= 12)
         for path, cap in bounded:
             if path.exists():
                 check(sum(p.lstat().st_blocks*512 for p in path.rglob('*')) <= cap)
@@ -371,7 +379,7 @@ def dependencies():
     for role, (repo, manifest, config) in LOCK['images'].items():
         ref = repo + '@sha256:' + manifest
         if not {'sha256:' + manifest, 'sha256:' + config} & existing:
-            pulled.append(ref)
+            pulled[ref] = {'sha256:' + manifest, 'sha256:' + config}
         run('pull', '--platform=linux/amd64', ref, limit=180)
         meta = inspect('image', ref)
         check(meta['Os'] == 'linux' and meta['Architecture'] == 'amd64')
@@ -425,9 +433,9 @@ def build(role, context, file, *extra):
         check(not path.is_symlink())
         path.chmod(0o755 if path.is_dir() else 0o644)
     tag = OWNER + ':' + role
-    run('build', '--platform=linux/amd64', '--network=none', '--pull=false', '--label', LABEL,
-        *extra, '-f', str(file), '-t', tag, str(context), limit=180)
     owned.append(('image', tag))
+    run('build', '--builder', 'default', '--platform=linux/amd64', '--network=none', '--pull=false', '--label', LABEL,
+        *extra, '-f', str(file), '-t', tag, str(context), limit=180)
     meta = inspect('image', tag)
     check(meta['Config']['User'] == dict(browser='12003:12003', research='1654:1654', ui='12002:12002')[role])
     check(meta['Os'] == 'linux' and meta['Architecture'] == 'amd64')
@@ -509,10 +517,10 @@ AIQ_WP07_EXPORT=/workspace/job/export AIQ_P1_TRANSITIONS=1 dotnet test "$tests" 
 
 
 def create(name, *args):
+    owned.append(('container', name))
     run('create', '--name', name, '--label', LABEL, '--read-only', '--cap-drop=ALL',
         '--security-opt=no-new-privileges', '--log-driver=local', '--log-opt=max-size=1m',
         '--log-opt=max-file=1', '--pull=never', *args)
-    owned.append(('container', name))
 
 
 def limits(role):
@@ -548,9 +556,20 @@ if test -r /proc/net/if_inet6; then awk '$4=="00" {exit 1}' /proc/net/if_inet6; 
 
 def remove(kind, name):
     meta = inspect(kind, name)
-    check(meta.get('Config', meta)['Labels']['aiq.owner'] == OWNER)
-    run(kind, 'rm', *(['-f'] if kind == 'container' else []), name)
-    owned.remove((kind, name))
+    check((kind, name) in owned)
+    labels = meta['Config']['Labels'] if kind in ('container', 'image') else meta['Labels']
+    check(labels['aiq.owner'] == OWNER)
+    if kind == 'image':
+        check(meta['RepoTags'] == [name] and re.fullmatch('sha256:[0-9a-f]{64}', meta['Id']))
+    else:
+        check(meta['Name'] == ('/' if kind == 'container' else '') + name)
+    target = name
+    if kind in ('container', 'network'):
+        target = meta['Id']
+        check(re.fullmatch('[0-9a-f]{64}', target))
+    run(kind, 'rm', *(['-f'] if kind == 'container' else []), target)
+    # Keep the intent through the final independent absence checks, even for
+    # a successful response. Research restarts can reuse the same name.
 
 
 def finished(name):
@@ -608,6 +627,24 @@ research = OWNER + '-research'
 ui = OWNER + '-ui'
 
 
+# Require independent TLS-layer evidence against the same reachable endpoint.
+# The self-signed fixture must fail chain validation without the fixture CA.
+tls_negatives = """import socket,ssl
+def reject_certificate(host, trust, expected):
+    context = ssl.create_default_context(cafile=trust)
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    with socket.create_connection(('wp07-research',52731), 4) as connection:
+        try:
+            with context.wrap_socket(connection, server_hostname=host):
+                raise AssertionError('unexpected certificate acceptance')
+        except ssl.SSLCertVerificationError as failure:
+            assert failure.verify_code == expected
+reject_certificate('wp07-wrong-host', '/ca.pem', 62)
+reject_certificate('wp07-research', None, 18)
+print('CERTIFICATES_REJECTED')
+"""
+
+
 def api_check():
     # Only retry listener readiness. Contract failures after TLS readiness are terminal.
     wait = """import ssl,socket
@@ -620,6 +657,7 @@ with socket.create_connection(('wp07-research',52731),2) as sock:
         time.sleep(.5)
     else:
         raise RuntimeError('listener')
+    check(run('exec', ui, '/opt/venv/bin/python', '-IB', '-c', tls_negatives) == 'CERTIFICATES_REJECTED')
     report = json.loads(run('exec', ui, '/opt/venv/bin/python', '-B', '-c', probe))
     check(report['result'] == 'PASS' and report['uid'] == 12002)
     check(set(report['instruments']) == {'BTC/USD', 'ETH/USD'})
@@ -635,8 +673,8 @@ with socket.create_connection(('wp07-research',52731),2) as sock:
 
 def volume(label, folder, uid, prefix):
     name = OWNER + '-' + label
-    run('volume', 'create', '--label', LABEL, name)
     owned.append(('volume', name))
+    run('volume', 'create', '--driver', 'local', '--label', LABEL, name)
     helper = name + '-copy'
     create(helper, '--network=none', '-v', name+':/transfer', images['sdk'])
     run('cp', '-a', '-', helper+':/transfer', data=archive(folder, uid, prefix))
@@ -698,9 +736,9 @@ def lifecycle(action):
 def screen():
     global phase, initial, current
     phase = 'isolation'
+    owned.append(('network', OWNER))
     run('network', 'create', '--internal', '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated',
         '--label', LABEL, OWNER)
-    owned.append(('network', OWNER))
     net = inspect('network', OWNER)
     check(net['Internal'] and not net['EnableIPv6'] and net['Driver'] == 'bridge')
     check(net['Options']['com.docker.network.bridge.gateway_mode_ipv4'] == 'isolated')
@@ -763,38 +801,76 @@ def screen():
     emit('rollback=PASS abrupt_restart=PASS writer_exclusion=PASS log_check=PASS')
 
 
+def inventory(kind):
+    # Unfiltered: a missing label or a collision must not count as absence.
+    field = {'container': '{{.Names}}', 'image': '{{.Repository}}:{{.Tag}}',
+             'volume': '{{.Name}}', 'network': '{{.Name}}'}[kind]
+    rows = run(kind, 'ls', *(['-a'] if kind in ('container','image') else []),
+               '--format', field).splitlines()
+    check(all(re.fullmatch(r'[A-Za-z0-9_.:/<>@-]+', row) for row in rows))
+    return set(rows)
+
+
 def cleanup():
-    ok = True
     os.environ.pop('AIQ_RESEARCH_API_KEY', None)
     os.environ.pop('AIQ_P1_KEY_HASH', None)
-    for kind, name in reversed(owned.copy()):
+    kinds = ('container', 'volume', 'network', 'image')
+    # Creation intents survive timeouts. Repeat discovery to cover late daemon
+    # completion and lost remove responses. Never infer ownership from a prefix.
+    expected = {kind: {n for k, n in owned if k == kind} for kind in kinds}
+    quiet = 0
+    for attempt in range(4):
+        remaining()
+        clear = True
+        for kind in kinds:
+            try:
+                candidates = expected[kind] & inventory(kind)
+            except Exception:
+                clear = False
+                candidates = expected[kind]
+            for name in sorted(candidates):
+                try:
+                    remove(kind, name)
+                except Exception:
+                    clear = False
+        for ref in reversed(pulled):
+            try:
+                if ref in digest_refs():
+                    meta = inspect('image', ref)
+                    check(ref in meta['RepoDigests'] and meta['Id'] in pulled[ref])
+                    run('image', 'rm', ref)
+            except Exception:
+                clear = False
+        for kind in kinds:
+            try:
+                check(expected[kind].isdisjoint(inventory(kind)))
+                check(not run(kind, 'ls', *(['-a'] if kind in ('container','image') else []),
+                              '-q', '--filter', 'label='+LABEL))
+            except Exception:
+                clear = False
         try:
-            remove(kind, name)
+            check(set(pulled).isdisjoint(digest_refs()))
         except Exception:
-            ok = False
-    for ref in reversed(pulled):
-        try:
-            run('image', 'rm', ref)
-        except Exception:
-            ok = False
-    for kind in ('container', 'volume', 'network', 'image'):
-        check(not run(kind, 'ls', *(['-a'] if kind in ('container','image') else []),
-                      '-q', '--filter', 'label='+LABEL))
-    refs = run('image', 'ls', '--digests', '--no-trunc', '--format', '{{.Repository}}@{{.Digest}}')
-    check(not any(ref in refs.splitlines() for ref in pulled))
-    check(ok and not owned)
+            clear = False
+        quiet = quiet + 1 if clear else 0
+        if quiet >= 2:
+            return
+        if attempt < 3:
+            time.sleep(min(1, remaining()))
+    raise RuntimeError('cleanup incomplete')
+
+
+def digest_refs():
+    rows = run('image', 'ls', '--digests', '--no-trunc',
+               '--format', '{{.Repository}}@{{.Digest}}').splitlines()
+    check(all(re.fullmatch(r'[^@\s]+@(?:<none>|sha256:[0-9a-f]{64})', row) for row in rows))
+    return set(rows)
 
 
 try:
     check(__debug__ and os.getuid() != 0 and sys.platform == 'linux')
     scratch.mkdir(mode=0o700)
-    # Include the checkout and Git objects. Charge all subsequent host disk growth,
-    # including concurrent writes, against this job. Require one backing filesystem.
-    disk_budget = 8192*MIB - sum(p.lstat().st_blocks*512 for p in ROOT.rglob('*'))
-    initial_free = shutil.disk_usage(ROOT).free
-    check(initial_free >= 8192*MIB and disk_budget > 0)
-    docker_root = run('info', '--format', '{{.DockerRootDir}}')
-    check(ROOT.stat().st_dev == Path(docker_root).stat().st_dev)
+    monitor()
     signal.signal(signal.SIGALRM, monitor)
     signal.setitimer(signal.ITIMER_REAL, .5, .5)
     dependencies()
@@ -815,14 +891,16 @@ finally:
     deadline = min(time.monotonic()+115, START+1785)
     clean = False
     try:
-        cleanup()
-        shutil.rmtree(scratch)
-        check(not scratch.exists())
+        try:
+            cleanup()
+        finally:
+            shutil.rmtree(scratch)
+            check(not scratch.exists())
         remaining()
         clean = True
     except BaseException:
         emit('FAIL phase=cleanup')
 if not success or not clean:
     sys.exit(1)
-emit('hosted_synthetic_only=PASS cleanup=PASS PUBLIC_RUNTIME_VERIFIED=False')
+emit('launcher_complete')
 '@
