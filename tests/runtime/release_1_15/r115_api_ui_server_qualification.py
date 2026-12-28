@@ -131,8 +131,8 @@ watch = None
 peak_kib = 0
 
 
-def live_size(name):
-    raw = run('exec', name, 'du', '-sk', '--', '/private/data', limit=2, raw=True)
+def live_size(name, limit=2):
+    raw = run('exec', name, 'du', '-sk', '--', '/private/data', limit=limit, raw=True)
     match = re.fullmatch(r'([1-9][0-9]{0,4})\t/private/data\n', raw)
     check(match and int(match[1]) <= 65536)
     return int(match[1])
@@ -142,15 +142,35 @@ class StoreWatch:
     def __init__(self, name, started):
         self.name = name
         self.last = started
+        self.observation = threading.Lock()
         self.stop = threading.Event()
         self.worker = threading.Thread(target=self.loop)
         self.sample()
         self.worker.start()
 
-    def sample(self):
+    def sample(self, census=False):
+        # Only our own du is serialized with top. Never filter process rows.
+        # Allow a pending two-second du to finish. Reserve at most 2.4 seconds
+        # for the three census commands, with freshness checked on both sides.
+        started = time.monotonic()
+        check(self.observation.acquire(timeout=2.1 if census else 2.6))
+        try:
+            self.healthy()
+            if not census:
+                self._measure(2)
+                return
+            self._measure(.8)
+            top = run('top', self.name, '-eo', 'pid,user,args', limit=.8)
+            self._measure(.8)
+            check(time.monotonic() - started <= 5)
+            check(len(top.splitlines()) == 2 and 'dotnet' in top)
+        finally:
+            self.observation.release()
+
+    def _measure(self, limit):
         global peak_kib
         began = time.monotonic()
-        amount = live_size(self.name)
+        amount = live_size(self.name, limit)
         check(time.monotonic() - self.last <= 5)
         peak_kib = max(peak_kib, amount)
         self.last = began
@@ -869,9 +889,10 @@ def screen():
     run('exec', ui, 'sh', '-ec', 'test ! -e /private && test ! -e /tls/server.pfx')
     phase = 'https'
     initial = current = api_check()
-    for name, principal in ((research, 'dotnet'), (ui, 'streamlit')):
-        top = run('top', name, '-eo', 'pid,user,args')
-        check(len(top.splitlines()) == 2 and principal in top)
+    check(watch.name == research)
+    watch.sample(census=True)
+    top = run('top', ui, '-eo', 'pid,user,args')
+    check(len(top.splitlines()) == 2 and 'streamlit' in top)
     emit('authenticated_pair=PASS denial_tls=PASS private_modes=PASS')
     server_matrix()
     phase = 'rollback_restart'

@@ -392,7 +392,7 @@ jobs:
               printf %s pin_13 > ../control/git-stage
               test "$(git rev-parse HEAD:requirements-linux.lock)" = 3dacdd1d2cad0f932ac0de82cf085467fc749799
               printf %s pin_14 > ../control/git-stage
-              test "$(git rev-parse HEAD:tests/runtime/release_1_15/r115_api_ui_server_qualification.py)" = 9ffb7ebc04114829130b60cc498d75135ef2bc6e
+              test "$(git rev-parse HEAD:tests/runtime/release_1_15/r115_api_ui_server_qualification.py)" = 833811ac4b6863ee1242fbfded20e6810480e9b7
             ' bash "$GITHUB_SHA" >/dev/null 2>&1
           stage=post_git_latch
           test ! -e "$control/failed" || exit 1
