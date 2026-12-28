@@ -1,0 +1,56 @@
+name: R1.15 paired synthetic screening
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: r115-hosted-paired-synthetic
+  cancel-in-progress: false
+jobs:
+  screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify revision and launch isolated screening
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REPOSITORY" == samuel-santos-engineer/AIQuantTradingResearch ]]
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          umask 077
+          root=$(mktemp -d)
+          trap 'rm -rf -- "$root"; test ! -e "$root"' EXIT
+          export start=$(date +%s)
+          cd "$root"
+          env -i HOME="$root" PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+            timeout 60 bash -euc '
+              git init -q
+              git -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/samuel-santos-engineer/AIQuantTradingResearch.git refs/heads/main
+              test "$(git rev-parse FETCH_HEAD)" = "$1"
+              git checkout -q --detach FETCH_HEAD
+              test -z "$(git status --porcelain)"
+              git diff --exit-code --quiet "$1"
+              test "$(git rev-parse HEAD:src)" = 7127c45839132955ca8ecfbd3dd457b6b0f1c3eb
+              test "$(git rev-parse HEAD:python/presentation)" = b504cedc1758d5ae79236449471afd080fc37169
+              test "$(git rev-parse HEAD:container/release_1_15)" = 1f46fe0a64820dc812590031b290e05be959de98
+              test "$(git rev-parse HEAD:Directory.Build.props)" = 758bd24567b951b3eea2d07b0c4951d4e12eda16
+              test "$(git rev-parse HEAD:Directory.Build.targets)" = 1efec1a19490b14059ba56f2d6bb6b63339c6b69
+              test "$(git rev-parse HEAD:Directory.Packages.props)" = d69be5aa7d20901a523bd58502aaed0db3d32835
+              test "$(git rev-parse HEAD:global.json)" = 7c4408ac72bfb281061aa87f04df9bdf57df55df
+              test "$(git rev-parse HEAD:favicon.ico)" = 17861a83b7792bdf527db34c644034f46af3996f
+              test "$(git rev-parse HEAD:tests/AIQuantTradingResearch.Infrastructure.Tests)" = 307e9042e0e1e4da0ab9a4b45484fb855a188c2c
+              test "$(git rev-parse HEAD:eng/docker/release-1.15/Invoke-Wp07DualContainerQualification.ps1)" = 5dc3ef8cc5efcb4db0d7f5b7dc32788c229a2749
+              test "$(git rev-parse HEAD:tests/runtime/release_1_15/wp07_browser_qualification.py)" = 0cbdd37e1786791d6c0b5fa3cc2f92114d0b19d8
+              test "$(git rev-parse HEAD:tests/runtime/release_1_15/p1_dependency_locks.json)" = 09f070cf189fd057e103b2bf56209f7b85660557
+            ' bash "$GITHUB_SHA" >/dev/null 2>&1
+          echo "revision=$GITHUB_SHA"
+          env -i PATH=/usr/bin:/bin HOME="$root" LC_ALL=C.UTF-8 python3 -IB - "$start" <<'PY'
+          from pathlib import Path
+          launcher = Path('eng/docker/release-1.15/Invoke-Wp07DualContainerQualification.ps1')
+          source = launcher.read_text(encoding='utf-8')
+          # The Linux block shares the existing Windows launcher's HTTPS probe.
+          probe = source.split('probe=r"""', 1)[1].split('"""', 1)[0]
+          program = source.split("$pairedLinux=@'\n", 1)[1].split("\n'@", 1)[0]
+          exec(compile(program, 'P1', 'exec'))
+          PY

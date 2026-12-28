@@ -1,0 +1,1523 @@
+{
+  "chrome": "41145cd1d7b45a1e6138cb5dd57af3ceadd500693c011638c9befc8be8cede84",
+  "chromeVersion": "159.0.8154.112-1",
+  "debian": {
+    "adwaita-icon-theme": [
+      "48.1-1",
+      "pool/main/a/adwaita-icon-theme/adwaita-icon-theme_48.1-1_all.deb",
+      "f60b0577aee314d43d6908ca7f0b8f07dc48e2bb766e7e25035330817e0e827c",
+      "504356"
+    ],
+    "at-spi2-common": [
+      "2.56.2-1+deb13u2",
+      "pool/main/a/at-spi2-core/at-spi2-common_2.56.2-1+deb13u2_all.deb",
+      "a2a7b53c9925ec33a471d56dd60f5effe35cece109ec4296cc8d98a1250213b4",
+      "170748"
+    ],
+    "base-files": [
+      "13.8+deb13u8",
+      "pool/main/b/base-files/base-files_13.8+deb13u8_amd64.deb",
+      "f5a0546098f38bad5843380521781fe7214e5a283d3bed63f79c505545f262af",
+      "88324"
+    ],
+    "ca-certificates": [
+      "20250419+deb13u1",
+      "pool/main/c/ca-certificates/ca-certificates_20250419+deb13u1_all.deb",
+      "c10585ac22c7f617a73d394eea29ba71d0356f350ae973b19043d1b017f80f54",
+      "160720"
+    ],
+    "dbus": [
+      "1.16.2-2",
+      "pool/main/d/dbus/dbus_1.16.2-2_amd64.deb",
+      "f5c47639614324dac9a4c0baf5081676f698f815dd846060952b1d2e6e50f274",
+      "71632"
+    ],
+    "dbus-bin": [
+      "1.16.2-2",
+      "pool/main/d/dbus/dbus-bin_1.16.2-2_amd64.deb",
+      "a7c0785f89d3763bb83e2912237135a7d1c610e06f487c39b1d6408e88d46fb5",
+      "80004"
+    ],
+    "dbus-daemon": [
+      "1.16.2-2",
+      "pool/main/d/dbus/dbus-daemon_1.16.2-2_amd64.deb",
+      "c91558cbd019bd5ec3e9fde0084976d5f61977f4ef0a9ed1ff48fe3a129b91d4",
+      "158660"
+    ],
+    "dbus-session-bus-common": [
+      "1.16.2-2",
+      "pool/main/d/dbus/dbus-session-bus-common_1.16.2-2_all.deb",
+      "98bd27836c7170839ed9c84b00daad9ed7155bd3d42e3f0ec3faf497aafa5f5f",
+      "52264"
+    ],
+    "dbus-system-bus-common": [
+      "1.16.2-2",
+      "pool/main/d/dbus/dbus-system-bus-common_1.16.2-2_all.deb",
+      "262e9ec8aae4e38bfa341648f9498b29280a81458601e1c265a36a24771d120a",
+      "53540"
+    ],
+    "dbus-user-session": [
+      "1.16.2-2",
+      "pool/main/d/dbus/dbus-user-session_1.16.2-2_amd64.deb",
+      "0f9aa775a708b28b1a3ad784e9d1f0c96227521bc29e99ddbfe05ff008b5d246",
+      "52128"
+    ],
+    "dconf-gsettings-backend": [
+      "0.40.0-5",
+      "pool/main/d/dconf/dconf-gsettings-backend_0.40.0-5_amd64.deb",
+      "393e8deffcc78d4396e860f10cb5e7d0aab448d6e0965add62941fcd27be00fb",
+      "28636"
+    ],
+    "dconf-service": [
+      "0.40.0-5",
+      "pool/main/d/dconf/dconf-service_0.40.0-5_amd64.deb",
+      "4a1feeda4605be8561ec32fb4d0655fbe2313e62e457107168f528d959b530b8",
+      "32364"
+    ],
+    "debconf": [
+      "1.5.91",
+      "pool/main/d/debconf/debconf_1.5.91_all.deb",
+      "1ddc7e6c5925f748eefb7ca811d98e049f18c158bb21fbc7e122262ce6011e49",
+      "121088"
+    ],
+    "dpkg": [
+      "1.22.22",
+      "pool/main/d/dpkg/dpkg_1.22.22_amd64.deb",
+      "3e800c6d75e8e709007ed1c356e5fa8509a75c1694fb0a1183709abc9cfdc1f3",
+      "1537216"
+    ],
+    "fontconfig": [
+      "2.15.0-2.3",
+      "pool/main/f/fontconfig/fontconfig_2.15.0-2.3_amd64.deb",
+      "09794b188e042c90b4a89fcb5afeb276bc231b74ddf8a3efbbc7dfb6f0eac4cb",
+      "463312"
+    ],
+    "fontconfig-config": [
+      "2.15.0-2.3",
+      "pool/main/f/fontconfig/fontconfig-config_2.15.0-2.3_amd64.deb",
+      "0475c00d02660c07a15085051818625331bb502e053242106aaaa1f2ddb41225",
+      "318308"
+    ],
+    "fonts-liberation": [
+      "1:2.1.5-3",
+      "pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3_all.deb",
+      "3d5c47480067b9615f6bf9b0eda6eefcab9d837af609827015445e8e759b5b8c",
+      "1475396"
+    ],
+    "gcc-14-base": [
+      "14.2.0-19",
+      "pool/main/g/gcc-14/gcc-14-base_14.2.0-19_amd64.deb",
+      "5b6825de4263824b78c4c51f6476414f3b4e89c2ab63e81dc8b9b5501e867cf6",
+      "49432"
+    ],
+    "gtk-update-icon-cache": [
+      "4.18.6+ds-2",
+      "pool/main/g/gtk4/gtk-update-icon-cache_4.18.6+ds-2_amd64.deb",
+      "88378a48ac07d253fb9bf0503dfbfbee2037ed9cd83eeff1df398801ab183125",
+      "52700"
+    ],
+    "hicolor-icon-theme": [
+      "0.18-2",
+      "pool/main/h/hicolor-icon-theme/hicolor-icon-theme_0.18-2_all.deb",
+      "d91fef83a186d3fc9fff293bfd7da4f684f736d15459d258a5a0d251168c1a35",
+      "11832"
+    ],
+    "init-system-helpers": [
+      "1.69~deb13u1",
+      "pool/main/i/init-system-helpers/init-system-helpers_1.69~deb13u1_all.deb",
+      "addf78073e1cbc5a5508937e11d2571055e29835e00ee8fab52a66775649378f",
+      "39360"
+    ],
+    "libacl1": [
+      "2.3.2-2+b1",
+      "pool/main/a/acl/libacl1_2.3.2-2+b1_amd64.deb",
+      "08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d",
+      "32860"
+    ],
+    "libapparmor1": [
+      "4.1.0-1",
+      "pool/main/a/apparmor/libapparmor1_4.1.0-1_amd64.deb",
+      "4158976c77038b93021967f425b4cc505df18c4f5e3f444732399e7ed4af4419",
+      "43688"
+    ],
+    "libasound2-data": [
+      "1.2.14-1+deb13u1",
+      "pool/main/a/alsa-lib/libasound2-data_1.2.14-1+deb13u1_all.deb",
+      "04688afdff3769c0f685541daed7b2f6f0cb946799ddf1d5847ddf11fe245559",
+      "21188"
+    ],
+    "libasound2t64": [
+      "1.2.14-1+deb13u1",
+      "pool/main/a/alsa-lib/libasound2t64_1.2.14-1+deb13u1_amd64.deb",
+      "5495496142d57e5ad6d581ac5456ec3c87f872c109a2bfb815d154b673eebc67",
+      "380896"
+    ],
+    "libatk-bridge2.0-0t64": [
+      "2.56.2-1+deb13u2",
+      "pool/main/a/at-spi2-core/libatk-bridge2.0-0t64_2.56.2-1+deb13u2_amd64.deb",
+      "c0fe87ea1bdca2f938eaa8286af5ad38ecd15cf18c6cfb5961d7d46ac3192325",
+      "68516"
+    ],
+    "libatk1.0-0t64": [
+      "2.56.2-1+deb13u2",
+      "pool/main/a/at-spi2-core/libatk1.0-0t64_2.56.2-1+deb13u2_amd64.deb",
+      "24786bc90e3ff80c4d1d8bdb5ec18bb5f06df9081a5233eb080f3202fcf6a1c3",
+      "51996"
+    ],
+    "libatomic1": [
+      "14.2.0-19",
+      "pool/main/g/gcc-14/libatomic1_14.2.0-19_amd64.deb",
+      "212b399aae2f7299203d261a57e49372e09565a9a5ea971905f94a3960366c05",
+      "9308"
+    ],
+    "libatspi2.0-0t64": [
+      "2.56.2-1+deb13u2",
+      "pool/main/a/at-spi2-core/libatspi2.0-0t64_2.56.2-1+deb13u2_amd64.deb",
+      "65e9c9ecbd820fba2d04104cddd0bad33d256cbdfe0d1cb5365f10e363df2315",
+      "81056"
+    ],
+    "libaudit-common": [
+      "1:4.0.2-2+deb13u1",
+      "pool/main/a/audit/libaudit-common_4.0.2-2+deb13u1_all.deb",
+      "b9d32e5ff04fd747aacb7d6b3ebbbbf734ddefb2f1695f0b1b2a4b5e51b1052e",
+      "12812"
+    ],
+    "libaudit1": [
+      "1:4.0.2-2+deb13u1",
+      "pool/main/a/audit/libaudit1_4.0.2-2+deb13u1_amd64.deb",
+      "3d1dd3f031a56f01b747e2acc0e14575212580e6fa63d800c44cb0a31f1edfd7",
+      "57680"
+    ],
+    "libavahi-client3": [
+      "0.8-16",
+      "pool/main/a/avahi/libavahi-client3_0.8-16_amd64.deb",
+      "27df3f1c0190d13ec6d014c5515c2ec8e9a49d0983f48fc9e5756ee4e62d7e37",
+      "48384"
+    ],
+    "libavahi-common-data": [
+      "0.8-16",
+      "pool/main/a/avahi/libavahi-common-data_0.8-16_amd64.deb",
+      "a3c0cb1326ed60cbbef133c31af28759f7a922d886d001a138d52bbf0af908d6",
+      "112284"
+    ],
+    "libavahi-common3": [
+      "0.8-16",
+      "pool/main/a/avahi/libavahi-common3_0.8-16_amd64.deb",
+      "fb092fc55f1c7f3db0ac64467f30ebae8145543570b8e99f17ce84cf1dd28bb6",
+      "44224"
+    ],
+    "libblkid1": [
+      "2.41.5-0+deb13u1",
+      "pool/main/u/util-linux/libblkid1_2.41.5-0+deb13u1_amd64.deb",
+      "81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f",
+      "171612"
+    ],
+    "libbrotli1": [
+      "1.1.0-2+deb13u1",
+      "pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_amd64.deb",
+      "db46824c60fee46aff3cc0be3e5f736bc606cae669b1fb17516a41e8073251a9",
+      "303640"
+    ],
+    "libbsd0": [
+      "0.12.2-2",
+      "pool/main/libb/libbsd/libbsd0_0.12.2-2_amd64.deb",
+      "e5a85986fa6bec3307ab1bc860736b478b331882bc45e17675a7bdf88eecb43a",
+      "130968"
+    ],
+    "libbz2-1.0": [
+      "1.0.8-6",
+      "pool/main/b/bzip2/libbz2-1.0_1.0.8-6_amd64.deb",
+      "cba4cda04244b5e481bb15524bc3c983a7d1b6f330013b9b381706a2fcb65310",
+      "37912"
+    ],
+    "libc6": [
+      "2.41-12+deb13u5",
+      "pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb",
+      "b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf",
+      "2850108"
+    ],
+    "libcairo-gobject2": [
+      "1.18.4-1+b1",
+      "pool/main/c/cairo/libcairo-gobject2_1.18.4-1+b1_amd64.deb",
+      "4fcd432ebe8f93599bd05426f304e2f70409aad271fc6b4b3a2c6243c99c377c",
+      "130284"
+    ],
+    "libcairo2": [
+      "1.18.4-1+b1",
+      "pool/main/c/cairo/libcairo2_1.18.4-1+b1_amd64.deb",
+      "01390b049661e4cc8bd39cef78b41c2587d4035619d3b00d6c7846f43d80bbba",
+      "537556"
+    ],
+    "libcap-ng0": [
+      "0.8.5-4+b1",
+      "pool/main/libc/libcap-ng/libcap-ng0_0.8.5-4+b1_amd64.deb",
+      "20a9e4b0619a3eb2566338223bed135dde5a601eaa2f8fdd5f20b94506addcac",
+      "17584"
+    ],
+    "libcap2": [
+      "1:2.75-10+deb13u1+b3",
+      "pool/main/libc/libcap2/libcap2_2.75-10+deb13u1+b3_amd64.deb",
+      "89fc4d34fc7a28ad6f0fcd0c561ab253b9dedf6f77f5a000b47c276c8295bf67",
+      "28988"
+    ],
+    "libcloudproviders0": [
+      "0.3.6-2",
+      "pool/main/libc/libcloudproviders/libcloudproviders0_0.3.6-2_amd64.deb",
+      "a626bb23ed9ebc4bc3ce446b552048de63d76768bf0fb492754965c5ee28a7e4",
+      "29232"
+    ],
+    "libcolord2": [
+      "1.4.7-3",
+      "pool/main/c/colord/libcolord2_1.4.7-3_amd64.deb",
+      "f11fd3b492781122edf0790f1e1fe24c51a41c67d4bb76cff84a9426c5654fa7",
+      "139204"
+    ],
+    "libcom-err2": [
+      "1.47.2-3+b12",
+      "pool/main/e/e2fsprogs/libcom-err2_1.47.2-3+b12_amd64.deb",
+      "bd43e020b8fed399db3eebf098111f10fba4c436fff99ccad72cc7e27c9764ec",
+      "25036"
+    ],
+    "libcrypt1": [
+      "1:4.4.38-1",
+      "pool/main/libx/libxcrypt/libcrypt1_4.4.38-1_amd64.deb",
+      "0ebc144d662e3197982d1bf3a7b8b35ca845e54c68811de0328b1f0d7c67585c",
+      "90072"
+    ],
+    "libcups2t64": [
+      "2.4.10-3+deb13u2",
+      "pool/main/c/cups/libcups2t64_2.4.10-3+deb13u2_amd64.deb",
+      "278c57da32afceec1f406869e790b29f40c75b02bb8e512dd903d5a5264df9d2",
+      "251548"
+    ],
+    "libcurl3t64-gnutls": [
+      "8.14.1-2+deb13u7",
+      "pool/main/c/curl/libcurl3t64-gnutls_8.14.1-2+deb13u7_amd64.deb",
+      "9475c591b338b81859ee6d06bf2a9fbb01b52f184c235afa7f6e7f1652136e55",
+      "384636"
+    ],
+    "libdatrie1": [
+      "0.2.13-3+b1",
+      "pool/main/libd/libdatrie/libdatrie1_0.2.13-3+b1_amd64.deb",
+      "339eb88f23d72b8f0b7b1aebcefbab6de600d97b88bc6222dd8aad11d2ca9051",
+      "38132"
+    ],
+    "libdb5.3t64": [
+      "5.3.28+dfsg2-9",
+      "pool/main/d/db5.3/libdb5.3t64_5.3.28+dfsg2-9_amd64.deb",
+      "18d02510ee78b67e4504ba050176797a200ff24214a7cd318082ab60ad7bf3fc",
+      "703676"
+    ],
+    "libdbus-1-3": [
+      "1.16.2-2",
+      "pool/main/d/dbus/libdbus-1-3_1.16.2-2_amd64.deb",
+      "bbcb711daff7e104b5f80f9b05475b6142674bfe65518a36a56e96a91068a3f5",
+      "177904"
+    ],
+    "libdconf1": [
+      "0.40.0-5",
+      "pool/main/d/dconf/libdconf1_0.40.0-5_amd64.deb",
+      "6e7f670e1cf493ae8f60dea52f5a4aef56605d5b06d921113d7c2a2800ff5af1",
+      "41796"
+    ],
+    "libdeflate0": [
+      "1.23-2",
+      "pool/main/libd/libdeflate/libdeflate0_1.23-2_amd64.deb",
+      "5fe37fb79d53f5c91da6ba3ac4c1a8453e1f2b1ff0e0ea45189c5338bbfdbf82",
+      "47344"
+    ],
+    "libdrm-amdgpu1": [
+      "2.4.124-2",
+      "pool/main/libd/libdrm/libdrm-amdgpu1_2.4.124-2_amd64.deb",
+      "c1d97a5e32e2bc68e833b8abeae026b6306198e87ee4396a7ffecd4779caefbf",
+      "22632"
+    ],
+    "libdrm-common": [
+      "2.4.124-2",
+      "pool/main/libd/libdrm/libdrm-common_2.4.124-2_all.deb",
+      "9a8a6c65c165e9964f106fb4ac710959b5d33e0790227e3ab6b27c4742d1254a",
+      "8288"
+    ],
+    "libdrm-intel1": [
+      "2.4.124-2",
+      "pool/main/libd/libdrm/libdrm-intel1_2.4.124-2_amd64.deb",
+      "188ab1fd74c838b3c8055d62107351e16a4bb7a25d39c30bbb9aac30ddd37238",
+      "64104"
+    ],
+    "libdrm2": [
+      "2.4.124-2",
+      "pool/main/libd/libdrm/libdrm2_2.4.124-2_amd64.deb",
+      "fe2276901c7cd7b8079de63072d37fe1cbeb4eb001a3bc1f1d662ad89aa0890e",
+      "39032"
+    ],
+    "libedit2": [
+      "3.1-20250104-1",
+      "pool/main/libe/libedit/libedit2_3.1-20250104-1_amd64.deb",
+      "b002ea172b9c1e34a67bc497c523c67bb74c3f0a4e98113cb083990a1f1d3bfe",
+      "93832"
+    ],
+    "libelf1t64": [
+      "0.192-4",
+      "pool/main/e/elfutils/libelf1t64_0.192-4_amd64.deb",
+      "94497b7e17b6f574a0605b380d454e20d3f01a9c63b70c2a2263f679d30053e1",
+      "189408"
+    ],
+    "libepoxy0": [
+      "1.5.10-2",
+      "pool/main/libe/libepoxy/libepoxy0_1.5.10-2_amd64.deb",
+      "4c4c8024f2175086de65bca9fdc3fbb967f2863ebf249d489c66d0c8103dd3a3",
+      "192728"
+    ],
+    "libexpat1": [
+      "2.9.0-1~deb13u1",
+      "pool/main/e/expat/libexpat1_2.9.0-1~deb13u1_amd64.deb",
+      "feff874772cae904ae4d24e917b35664952bec4b4ae9100a4edda5a7fa746832",
+      "125744"
+    ],
+    "libffi8": [
+      "3.4.8-2",
+      "pool/main/libf/libffi/libffi8_3.4.8-2_amd64.deb",
+      "0ebdc340de33333639c3c63874cd4b15ac2e83dfa1ef3053b7eefaf4919f4f68",
+      "24144"
+    ],
+    "libfontconfig1": [
+      "2.15.0-2.3",
+      "pool/main/f/fontconfig/libfontconfig1_2.15.0-2.3_amd64.deb",
+      "7ae91ec59857cc8e375eb2bdd371a4a69daea38f7787d06d474a847867d852b1",
+      "391576"
+    ],
+    "libfreetype6": [
+      "2.13.3+dfsg-1+deb13u2",
+      "pool/main/f/freetype/libfreetype6_2.13.3+dfsg-1+deb13u2_amd64.deb",
+      "b57a449c874f2cc126a48149daa27b8d1a8935fbf1609ccfe28ca1610d00ee29",
+      "452256"
+    ],
+    "libfribidi0": [
+      "1.0.16-1",
+      "pool/main/f/fribidi/libfribidi0_1.0.16-1_amd64.deb",
+      "f8c35ec8606d0843bd3cf020c6cfa39ddfe717ec58ed826b5855ba9927eb0d55",
+      "26484"
+    ],
+    "libgbm1": [
+      "25.0.7-2+deb13u1",
+      "pool/main/m/mesa/libgbm1_25.0.7-2+deb13u1_amd64.deb",
+      "31fb6d76b9ceaf13848fa617df53f85f62626b4fe7464a93811c720af6d5f2dd",
+      "44592"
+    ],
+    "libgcc-s1": [
+      "14.2.0-19",
+      "pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb",
+      "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150",
+      "72772"
+    ],
+    "libgdk-pixbuf-2.0-0": [
+      "2.42.12+dfsg-4+deb13u1",
+      "pool/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.12+dfsg-4+deb13u1_amd64.deb",
+      "94150fb955b2d3a9a5e054e31c5a4b048bad4a479207e86cde46fbc975c838b4",
+      "141088"
+    ],
+    "libgdk-pixbuf2.0-common": [
+      "2.42.12+dfsg-4+deb13u1",
+      "pool/main/g/gdk-pixbuf/libgdk-pixbuf2.0-common_2.42.12+dfsg-4+deb13u1_all.deb",
+      "9f0c64e33cf5bb3226a5a6ddf630dd76530596e476e6b47a8b27da444ff43a03",
+      "311852"
+    ],
+    "libglib2.0-0t64": [
+      "2.84.4-3~deb13u5",
+      "pool/main/g/glib2.0/libglib2.0-0t64_2.84.4-3~deb13u5_amd64.deb",
+      "e2baf92c57d1db1753e5781a61450d9a01e7833c7bd2dfe87776a6811c11ecc2",
+      "1521120"
+    ],
+    "libgmp10": [
+      "2:6.3.0+dfsg-3",
+      "pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_amd64.deb",
+      "d0d0265eb01770f17afd0f7c8c0622f80479dcfbbe13653a0debeec61464e622",
+      "560220"
+    ],
+    "libgnutls30t64": [
+      "3.8.9-3+deb13u4",
+      "pool/main/g/gnutls28/libgnutls30t64_3.8.9-3+deb13u4_amd64.deb",
+      "18a8bdfd91c7e3bcb01719d55a2b56849c7160b34f1f52b1c4fdfdd41bf1352b",
+      "1469024"
+    ],
+    "libgraphite2-3": [
+      "1.3.14-2+deb13u1",
+      "pool/main/g/graphite2/libgraphite2-3_1.3.14-2+deb13u1_amd64.deb",
+      "1769ba3ed3c1fc75b7fbe02678e32aa24391205813eceef4e1e3500015d12ee3",
+      "75172"
+    ],
+    "libgssapi-krb5-2": [
+      "1.21.3-5+deb13u1",
+      "pool/main/k/krb5/libgssapi-krb5-2_1.21.3-5+deb13u1_amd64.deb",
+      "30847c1fde4240567d7ed3aeab4f655dd591203758b857e85e824045aae70299",
+      "138356"
+    ],
+    "libgtk-3-0t64": [
+      "3.24.49-3",
+      "pool/main/g/gtk+3.0/libgtk-3-0t64_3.24.49-3_amd64.deb",
+      "4aa8828f01365f937f3bf69f812c8107ee4c8a2b208ffdd7656e8de5de81d98f",
+      "2768812"
+    ],
+    "libgtk-3-common": [
+      "3.24.49-3",
+      "pool/main/g/gtk+3.0/libgtk-3-common_3.24.49-3_all.deb",
+      "9161bd6b9933384073ac5bacd6a3bb1e2998877a605411d73041fb0b7fadd605",
+      "4908188"
+    ],
+    "libharfbuzz0b": [
+      "10.2.0-1+deb13u1",
+      "pool/main/h/harfbuzz/libharfbuzz0b_10.2.0-1+deb13u1_amd64.deb",
+      "932165b933e5eb633293afe984a983ebe89cb27c923ce7208626f1da6c0c7941",
+      "478952"
+    ],
+    "libhogweed6t64": [
+      "3.10.1-1",
+      "pool/main/n/nettle/libhogweed6t64_3.10.1-1_amd64.deb",
+      "b059ed155115ac09da295322de48ee1ed58ef5fa45edcc9e12ff0e94636ef25f",
+      "335240"
+    ],
+    "libidn2-0": [
+      "2.3.8-2",
+      "pool/main/libi/libidn2/libidn2-0_2.3.8-2_amd64.deb",
+      "90b039bcdc4578f8e1c4935adf8dbb525e36a164deefdbbb8c45bac347d48278",
+      "109096"
+    ],
+    "libjbig0": [
+      "2.1-6.1+b2",
+      "pool/main/j/jbigkit/libjbig0_2.1-6.1+b2_amd64.deb",
+      "95cbc44561651e1b3385454df08e8f2efe84498f6963a85259be2cc2fe798709",
+      "32116"
+    ],
+    "libjpeg62-turbo": [
+      "1:2.1.5-4",
+      "pool/main/libj/libjpeg-turbo/libjpeg62-turbo_2.1.5-4_amd64.deb",
+      "5504299ad0e3c0a9ca9f962a68a650a040db52f9f416a109e74df48d55601d3f",
+      "168152"
+    ],
+    "libk5crypto3": [
+      "1.21.3-5+deb13u1",
+      "pool/main/k/krb5/libk5crypto3_1.21.3-5+deb13u1_amd64.deb",
+      "7da07ee674b47f1f0be7cc89317c25310086a1f1761217d0f72e6ae2c5a69b84",
+      "81152"
+    ],
+    "libkeyutils1": [
+      "1.6.3-6",
+      "pool/main/k/keyutils/libkeyutils1_1.6.3-6_amd64.deb",
+      "0b11ad17be0300b63ad4eeb4c6450fed24d34b7b740f23e5363dcb29ee6d5eba",
+      "9456"
+    ],
+    "libkrb5-3": [
+      "1.21.3-5+deb13u1",
+      "pool/main/k/krb5/libkrb5-3_1.21.3-5+deb13u1_amd64.deb",
+      "47d71d6a7f2e59b9bae5f89602397594805113b95889ad18fa703cd53abafc97",
+      "326056"
+    ],
+    "libkrb5support0": [
+      "1.21.3-5+deb13u1",
+      "pool/main/k/krb5/libkrb5support0_1.21.3-5+deb13u1_amd64.deb",
+      "3a0acd8b37955c0e102c756b52c97df2a31f67b96453c35dab70df218d309117",
+      "33124"
+    ],
+    "liblcms2-2": [
+      "2.16-2+deb13u2",
+      "pool/main/l/lcms2/liblcms2-2_2.16-2+deb13u2_amd64.deb",
+      "32e53c2002ccea8c60c02779bea0ba49ac132fef702988a30d64af79b6617806",
+      "160264"
+    ],
+    "libldap2": [
+      "2.6.10+dfsg-1",
+      "pool/main/o/openldap/libldap2_2.6.10+dfsg-1_amd64.deb",
+      "60069e4a550ca890113fa89d3001417781b18e146ec5d637d31e368dec9909bd",
+      "193576"
+    ],
+    "liblerc4": [
+      "4.0.0+ds-5",
+      "pool/main/l/lerc/liblerc4_4.0.0+ds-5_amd64.deb",
+      "2e0c13c0ddbde12968c2c713c2e0474a5b78e90d5216031256a725e8c76aa31c",
+      "182976"
+    ],
+    "libllvm19": [
+      "1:19.1.7-3+b1",
+      "pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3+b1_amd64.deb",
+      "db0d614d61345ca710fb73e75105f1ec6e38898fa7b3aa99fa7eb7d8b0a11d57",
+      "25978316"
+    ],
+    "liblzma5": [
+      "5.8.1-1+deb13u2",
+      "pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb",
+      "b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec",
+      "309696"
+    ],
+    "libmd0": [
+      "1.1.0-2+b1",
+      "pool/main/libm/libmd/libmd0_1.1.0-2+b1_amd64.deb",
+      "7244ec3839b61fac0c1884fe08aaa040f26e8f1f35f1f5d3482eacefd30d1b44",
+      "36272"
+    ],
+    "libmount1": [
+      "2.41.5-0+deb13u1",
+      "pool/main/u/util-linux/libmount1_2.41.5-0+deb13u1_amd64.deb",
+      "6d00f45f2e80e078e906e3eedecd3ba6913e39fef49bff361ee583f17f00ec05",
+      "210408"
+    ],
+    "libncursesw6": [
+      "6.5+20250216-2",
+      "pool/main/n/ncurses/libncursesw6_6.5+20250216-2_amd64.deb",
+      "47baa2e11579583654583a066b69bd5a5d2f22423081f707ed6c0c3ba6d538b7",
+      "135484"
+    ],
+    "libnettle8t64": [
+      "3.10.1-1",
+      "pool/main/n/nettle/libnettle8t64_3.10.1-1_amd64.deb",
+      "1b03d4a9cd9c8143ba50fe6396f36937e901a317d492d179f4596862c1731cfe",
+      "305436"
+    ],
+    "libnghttp2-14": [
+      "1.64.0-1.1+deb13u2",
+      "pool/main/n/nghttp2/libnghttp2-14_1.64.0-1.1+deb13u2_amd64.deb",
+      "a5c10b427f9dc625754a9f323b07f2a76932a10161888e6e040c8f9448c13f05",
+      "75412"
+    ],
+    "libnghttp3-9": [
+      "1.8.0-1",
+      "pool/main/n/nghttp3/libnghttp3-9_1.8.0-1_amd64.deb",
+      "388e4c33b72829cbf0d098afdc8539fa5ba7458eddb077f5538fdb4d5538716b",
+      "67656"
+    ],
+    "libngtcp2-16": [
+      "1.11.0-1+deb13u1",
+      "pool/main/n/ngtcp2/libngtcp2-16_1.11.0-1+deb13u1_amd64.deb",
+      "627eec81ebbd48c4e6091f5cd9dc5070b792b7075000eed60ab08c7daa961caf",
+      "131904"
+    ],
+    "libngtcp2-crypto-gnutls8": [
+      "1.11.0-1+deb13u1",
+      "pool/main/n/ngtcp2/libngtcp2-crypto-gnutls8_1.11.0-1+deb13u1_amd64.deb",
+      "2a7f109c0c4db6a800e4661c5e5e34e1f1f83c8162482276183d1ada9da7c96c",
+      "29524"
+    ],
+    "libnspr4": [
+      "2:4.36-1",
+      "pool/main/n/nspr/libnspr4_4.36-1_amd64.deb",
+      "87fc2039ee89cff2b8010fa9535706b1def40031acfc52bf12197dcb3cb7b064",
+      "109800"
+    ],
+    "libnss3": [
+      "2:3.110-1+deb13u5",
+      "pool/main/n/nss/libnss3_3.110-1+deb13u5_amd64.deb",
+      "7059839165c39e734ff59c712fde83ef5ea01328872819dfbabd1c08e75f3116",
+      "1392784"
+    ],
+    "libp11-kit0": [
+      "0.25.5-3",
+      "pool/main/p/p11-kit/libp11-kit0_0.25.5-3_amd64.deb",
+      "784bf2063e166c8bc851a32623b74ebd85c499043a9d57c5bbd64fa63447f45a",
+      "425240"
+    ],
+    "libpam-modules": [
+      "1.7.0-5",
+      "pool/main/p/pam/libpam-modules_1.7.0-5_amd64.deb",
+      "9679ade117f8775ac0471f48a92652ab8e8dcda4e2ff06de75158cded9cfd83c",
+      "178696"
+    ],
+    "libpam-modules-bin": [
+      "1.7.0-5",
+      "pool/main/p/pam/libpam-modules-bin_1.7.0-5_amd64.deb",
+      "cc72066d008444317738e8e931d6131b301466b4e2dd5ef5baa75fb1a45d61a7",
+      "49116"
+    ],
+    "libpam-runtime": [
+      "1.7.0-5",
+      "pool/main/p/pam/libpam-runtime_1.7.0-5_all.deb",
+      "b02792c9ed6174db695a653b95ef3629fdac3a73ba1eff1754ab161b5711bfbf",
+      "248720"
+    ],
+    "libpam-systemd": [
+      "257.13-1~deb13u1",
+      "pool/main/s/systemd/libpam-systemd_257.13-1~deb13u1_amd64.deb",
+      "fcf4ee7d09e14ac9e52d8a9adb8f609ba06cc6a3ecbccc205e2c9a1ba1c39d16",
+      "297256"
+    ],
+    "libpam0g": [
+      "1.7.0-5",
+      "pool/main/p/pam/libpam0g_1.7.0-5_amd64.deb",
+      "4f5bde27d8df2de6ea8990319b42d9974f56a3ba9907ce7296fd0f8964fc9fb1",
+      "69880"
+    ],
+    "libpango-1.0-0": [
+      "1.56.3-1",
+      "pool/main/p/pango1.0/libpango-1.0-0_1.56.3-1_amd64.deb",
+      "4fa38472696d2ddb10bfc9a4692a9446e8478fdb1f48c769a609fc9fec3adfc5",
+      "226324"
+    ],
+    "libpangocairo-1.0-0": [
+      "1.56.3-1",
+      "pool/main/p/pango1.0/libpangocairo-1.0-0_1.56.3-1_amd64.deb",
+      "6994729c5b7a9649661ec078cf039991f22eff44600543aa917894f83c89cd05",
+      "35748"
+    ],
+    "libpangoft2-1.0-0": [
+      "1.56.3-1",
+      "pool/main/p/pango1.0/libpangoft2-1.0-0_1.56.3-1_amd64.deb",
+      "b506cf66f78ddf542ddb4bb4a68b3d748d41caa6e190e4480430a6630c1e5105",
+      "55568"
+    ],
+    "libpciaccess0": [
+      "0.17-3+b3",
+      "pool/main/libp/libpciaccess/libpciaccess0_0.17-3+b3_amd64.deb",
+      "d9a0091071635a84e837051e4813005ac445071731becea28fba4d9806df5252",
+      "51920"
+    ],
+    "libpcre2-8-0": [
+      "10.46-1~deb13u3",
+      "pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u3_amd64.deb",
+      "e226f661d918f04daf38cdbc4806b7ed7d6ef95c7eb0ade692fc350e31970040",
+      "299148"
+    ],
+    "libpixman-1-0": [
+      "0.44.0-3",
+      "pool/main/p/pixman/libpixman-1-0_0.44.0-3_amd64.deb",
+      "3862c87596f6b4b60fc916395fd69aa10af28a875a8e5c081a8cf30ddd120bd6",
+      "247888"
+    ],
+    "libpng16-16t64": [
+      "1.6.48-1+deb13u6",
+      "pool/main/libp/libpng1.6/libpng16-16t64_1.6.48-1+deb13u6_amd64.deb",
+      "0f8034d1c2547760430c81e8d87e5d6acd533a3493c80cf76dbecd0343b6773c",
+      "283368"
+    ],
+    "libproc2-0": [
+      "2:4.0.4-9",
+      "pool/main/p/procps/libproc2-0_4.0.4-9_amd64.deb",
+      "c9d61caab1b2ddfc3f17edb95be31b9809fcb2daf27d853dff615bc4ebd08b4b",
+      "65596"
+    ],
+    "libpsl5t64": [
+      "0.21.2-1.1+b1",
+      "pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1+b1_amd64.deb",
+      "59d42bb1f9ebc0d1776fe616efb08a7a8568b05982e00f70b03c63863db768ab",
+      "57188"
+    ],
+    "librtmp1": [
+      "2.4+20151223.gitfa8646d.1-2+b5",
+      "pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2+b5_amd64.deb",
+      "93baa2004cbe6c8721b9e81beed078612540aef120970b4751305c51c6697368",
+      "58840"
+    ],
+    "libsasl2-2": [
+      "2.1.28+dfsg1-9",
+      "pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9_amd64.deb",
+      "66e49d7ae026811b49a0050f18b0325960a2625ffd1ff60d91b7844a815fa9d2",
+      "57512"
+    ],
+    "libsasl2-modules-db": [
+      "2.1.28+dfsg1-9",
+      "pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-9_amd64.deb",
+      "a5c38659fbd62c33c6d9bfa2be43e75a572d1818531aad32dd74d0a58cc4bd19",
+      "19768"
+    ],
+    "libseccomp2": [
+      "2.6.0-2",
+      "pool/main/libs/libseccomp/libseccomp2_2.6.0-2_amd64.deb",
+      "89d5138e05fb6a86b9afd8b54dc0fb4b14f4c27c05e6c5f767c2132bdf808531",
+      "51712"
+    ],
+    "libselinux1": [
+      "3.8.1-1",
+      "pool/main/libs/libselinux/libselinux1_3.8.1-1_amd64.deb",
+      "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5",
+      "84680"
+    ],
+    "libsensors-config": [
+      "1:3.6.2-2",
+      "pool/main/l/lm-sensors/libsensors-config_3.6.2-2_all.deb",
+      "3056da80c7d963af795dab480ab6f6f4b154ad4ac39f522dc52d17c834fea253",
+      "16236"
+    ],
+    "libsensors5": [
+      "1:3.6.2-2",
+      "pool/main/l/lm-sensors/libsensors5_3.6.2-2_amd64.deb",
+      "f0a994a6d7cfa695dea5343d0d1ba7eed796c0ad920c7282998b95f60049c4f6",
+      "37492"
+    ],
+    "libsharpyuv0": [
+      "1.5.0-0.1",
+      "pool/main/libw/libwebp/libsharpyuv0_1.5.0-0.1_amd64.deb",
+      "51934833d909588f7761fd84362114e90d8d2d38af57edf5df5c4a705e037547",
+      "115612"
+    ],
+    "libsmartcols1": [
+      "2.41.5-0+deb13u1",
+      "pool/main/u/util-linux/libsmartcols1_2.41.5-0+deb13u1_amd64.deb",
+      "d96bac9c8805685f2734885098a214b82950da6ebb182c27a6b7a124a0323392",
+      "143216"
+    ],
+    "libsqlite3-0": [
+      "3.46.1-7+deb13u2",
+      "pool/main/s/sqlite3/libsqlite3-0_3.46.1-7+deb13u2_amd64.deb",
+      "0a459adaffd901109f7811ab65f58e7a957b4907d05539cf3d1184efdcde0468",
+      "914584"
+    ],
+    "libssh2-1t64": [
+      "1.11.1-1+deb13u2",
+      "pool/main/libs/libssh2/libssh2-1t64_1.11.1-1+deb13u2_amd64.deb",
+      "dbb1024c192d4d292b7cfa902b96076cfe81b56a5eed4fb28da36e8bf543e49a",
+      "245240"
+    ],
+    "libssl3t64": [
+      "3.5.9-1~deb13u1",
+      "pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_amd64.deb",
+      "ffefb9af363e0e4592251b2533eb06453c8e470f7772e40263c4b2129251a6d5",
+      "2464736"
+    ],
+    "libstdc++6": [
+      "14.2.0-19",
+      "pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb",
+      "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0",
+      "713628"
+    ],
+    "libsystemd-shared": [
+      "257.13-1~deb13u1",
+      "pool/main/s/systemd/libsystemd-shared_257.13-1~deb13u1_amd64.deb",
+      "2d349824e57f88507e2a33360610d8afc143a4ad5e80ee4bf8f37b826d6f37f9",
+      "2154616"
+    ],
+    "libsystemd0": [
+      "257.13-1~deb13u1",
+      "pool/main/s/systemd/libsystemd0_257.13-1~deb13u1_amd64.deb",
+      "ab0d4127b5e46e6f8c015a1db15a62ba9ae274cdefa150083adf90ada0600ea1",
+      "454648"
+    ],
+    "libtasn1-6": [
+      "4.20.0-2+deb13u1",
+      "pool/main/libt/libtasn1-6/libtasn1-6_4.20.0-2+deb13u1_amd64.deb",
+      "23fec6e06583ce2bad9b2c04c9b485e90440e259b1abf8677cd80d3ce60831ad",
+      "50112"
+    ],
+    "libthai-data": [
+      "0.1.29-2",
+      "pool/main/libt/libthai/libthai-data_0.1.29-2_all.deb",
+      "fd38d40602834d510a29140bd27fd48485105e834f03dccab1c02e2edaa794dd",
+      "167504"
+    ],
+    "libthai0": [
+      "0.1.29-2+b1",
+      "pool/main/libt/libthai/libthai0_0.1.29-2+b1_amd64.deb",
+      "e6364c07aeeffe9a95f267061d9df168e48e9dc9126c3b40e19dc829f67702a7",
+      "49420"
+    ],
+    "libtiff6": [
+      "4.7.0-3+deb13u3",
+      "pool/main/t/tiff/libtiff6_4.7.0-3+deb13u3_amd64.deb",
+      "6bb2038f36817ae1ee6d33df03917b21835dcc2e0f3e3e80a71390e83c171173",
+      "345492"
+    ],
+    "libtinfo6": [
+      "6.5+20250216-2",
+      "pool/main/n/ncurses/libtinfo6_6.5+20250216-2_amd64.deb",
+      "8b9f6a7983e9418564e48a627518de4c03917b56efe68d7f3e93bd8fffa1cc10",
+      "348380"
+    ],
+    "libudev1": [
+      "257.13-1~deb13u1",
+      "pool/main/s/systemd/libudev1_257.13-1~deb13u1_amd64.deb",
+      "5d41c284f5a93b05bc7d648b61a02dd2bb9ff05b2261ad1a8b7d96044a0cfa88",
+      "152300"
+    ],
+    "libunistring5": [
+      "1.3-2",
+      "pool/main/libu/libunistring/libunistring5_1.3-2_amd64.deb",
+      "6dd3490bef06ea1096f32d10766b7e016cf579bfae8451d1b7df15ce05b8aa46",
+      "476768"
+    ],
+    "libuuid1": [
+      "2.41.5-0+deb13u1",
+      "pool/main/u/util-linux/libuuid1_2.41.5-0+deb13u1_amd64.deb",
+      "c1bf4c4c3ff48c57fabf93307dfb56996b60cfa33927afc4158b5db36fb2721e",
+      "37848"
+    ],
+    "libvulkan1": [
+      "1.4.309.0-1",
+      "pool/main/v/vulkan-loader/libvulkan1_1.4.309.0-1_amd64.deb",
+      "f47da79cd140264fe21cceb08bc87a71bc7fec05819e4a421f3f518d21101a37",
+      "130128"
+    ],
+    "libwayland-client0": [
+      "1.23.1-3",
+      "pool/main/w/wayland/libwayland-client0_1.23.1-3_amd64.deb",
+      "d1607e1db1a7c5378a2e5c6ae7b20f64dc6acf134f953d84a7f5204b74339f33",
+      "26816"
+    ],
+    "libwayland-cursor0": [
+      "1.23.1-3",
+      "pool/main/w/wayland/libwayland-cursor0_1.23.1-3_amd64.deb",
+      "26fccae2b1228744de0cad6c688550b8d13cd4e8d4ccf0cfdae015634ece673f",
+      "11880"
+    ],
+    "libwayland-egl1": [
+      "1.23.1-3",
+      "pool/main/w/wayland/libwayland-egl1_1.23.1-3_amd64.deb",
+      "7c5c3429028b39b9432792db08cb218c43891df439ebc648b83ebee676a80ec5",
+      "5860"
+    ],
+    "libwayland-server0": [
+      "1.23.1-3",
+      "pool/main/w/wayland/libwayland-server0_1.23.1-3_amd64.deb",
+      "2967212bd582e0dffca443fdc44f4c660e7368d41f7ee3a7f6314e0c3abfe9ea",
+      "34432"
+    ],
+    "libwebp7": [
+      "1.5.0-0.1",
+      "pool/main/libw/libwebp/libwebp7_1.5.0-0.1_amd64.deb",
+      "c749744b04abdd1426b0c7718e516362c03a557c5151662092d6d4f2cef6e7c1",
+      "317856"
+    ],
+    "libx11-6": [
+      "2:1.8.12-1",
+      "pool/main/libx/libx11/libx11-6_1.8.12-1_amd64.deb",
+      "b5a3fd3bf8c8fd0364bfb9bea00dcba7fc301229bd02dded084632d31f5b0fb3",
+      "815292"
+    ],
+    "libx11-data": [
+      "2:1.8.12-1",
+      "pool/main/libx/libx11/libx11-data_1.8.12-1_all.deb",
+      "c54f87069888f80ba4da586da6147d74c7598ccdd8b90906dbc4271fa414c738",
+      "343072"
+    ],
+    "libx11-xcb1": [
+      "2:1.8.12-1",
+      "pool/main/libx/libx11/libx11-xcb1_1.8.12-1_amd64.deb",
+      "e05f94d21a932fba5b09b9b13d99df776b155d3bc792c0e294451df9ffe1ba25",
+      "247128"
+    ],
+    "libxau6": [
+      "1:1.0.11-1",
+      "pool/main/libx/libxau/libxau6_1.0.11-1_amd64.deb",
+      "689a9f0e0ba3e2c65431f864871e303ee904de69dd28abfc462663fae030227f",
+      "20392"
+    ],
+    "libxcb-dri3-0": [
+      "1.17.0-2+b1",
+      "pool/main/libx/libxcb/libxcb-dri3-0_1.17.0-2+b1_amd64.deb",
+      "f446d42fb5fcebbb3e347368ba83616769fdb271d85b2f49048e337f3163d267",
+      "106892"
+    ],
+    "libxcb-present0": [
+      "1.17.0-2+b1",
+      "pool/main/libx/libxcb/libxcb-present0_1.17.0-2+b1_amd64.deb",
+      "db95ea4630c55bd7f3281cb60ccf75b1627ef2f4399e1939f8f6161e584a92fb",
+      "105612"
+    ],
+    "libxcb-randr0": [
+      "1.17.0-2+b1",
+      "pool/main/libx/libxcb/libxcb-randr0_1.17.0-2+b1_amd64.deb",
+      "f5d9fe5fdf797918f81f0abf6cfd4270bd54659540cddb4da709ab7154523214",
+      "116736"
+    ],
+    "libxcb-render0": [
+      "1.17.0-2+b1",
+      "pool/main/libx/libxcb/libxcb-render0_1.17.0-2+b1_amd64.deb",
+      "7f6e36978e0f70a590fbad4042a692c70b50ca7cbcdc53fa7e9d9ab87933acc6",
+      "115100"
+    ],
+    "libxcb-shm0": [
+      "1.17.0-2+b1",
+      "pool/main/libx/libxcb/libxcb-shm0_1.17.0-2+b1_amd64.deb",
+      "d1777a813f484e89f3dcaadd1d5f2b1a13e9313b6bf70eded16d8ce743208fef",
+      "105284"
+    ],
+    "libxcb-sync1": [
+      "1.17.0-2+b1",
+      "pool/main/libx/libxcb/libxcb-sync1_1.17.0-2+b1_amd64.deb",
+      "0ce4770ed1505be9ddc6473045e4662d062aff2f3077ee684265f01cfb543559",
+      "108688"
+    ],
+    "libxcb-xfixes0": [
+      "1.17.0-2+b1",
+      "pool/main/libx/libxcb/libxcb-xfixes0_1.17.0-2+b1_amd64.deb",
+      "f9c1aafc18bf9e4662e34bbaf3bb00f1f4e8c2fc1dd786fdfb6cb9cb6c64fae7",
+      "109288"
+    ],
+    "libxcb1": [
+      "1.17.0-2+b1",
+      "pool/main/libx/libxcb/libxcb1_1.17.0-2+b1_amd64.deb",
+      "5c222a72d11b866447da31693254f738430726e3e065a384e82687b2fd2f978b",
+      "144340"
+    ],
+    "libxcomposite1": [
+      "1:0.4.6-1",
+      "pool/main/libx/libxcomposite/libxcomposite1_0.4.6-1_amd64.deb",
+      "20e3c1d9b2135f0c8c4246a9fd26a51a57d5850c3b36ecc173c45d6be7328af3",
+      "16348"
+    ],
+    "libxcursor1": [
+      "1:1.2.3-1",
+      "pool/main/libx/libxcursor/libxcursor1_1.2.3-1_amd64.deb",
+      "bb0dbf58b804faaa74ed9efdae61c4b14bb0b4855680798f63e5ca6a4954976b",
+      "39732"
+    ],
+    "libxdamage1": [
+      "1:1.1.6-1+b2",
+      "pool/main/libx/libxdamage/libxdamage1_1.1.6-1+b2_amd64.deb",
+      "e51e43f23f3befbc1f9408271f4df6773d37caece9ce7e1f38abade382f7fbf7",
+      "15460"
+    ],
+    "libxdmcp6": [
+      "1:1.1.5-1",
+      "pool/main/libx/libxdmcp/libxdmcp6_1.1.5-1_amd64.deb",
+      "0740dc760916b2008b45417a42a8fd7dd5de370fb57d31373f15034cda8acf0b",
+      "27756"
+    ],
+    "libxext6": [
+      "2:1.3.4-1+b3",
+      "pool/main/libx/libxext/libxext6_1.3.4-1+b3_amd64.deb",
+      "fc618ec40465e5ce48622606299cb47833efc3fb235ba15543b81f850722f443",
+      "50448"
+    ],
+    "libxfixes3": [
+      "1:6.0.0-2+b4",
+      "pool/main/libx/libxfixes/libxfixes3_6.0.0-2+b4_amd64.deb",
+      "3fdd95d86d8e9d63e11f52070935c8f9f912c36aa3b17338d969f7685f3ed4fb",
+      "20228"
+    ],
+    "libxi6": [
+      "2:1.8.2-1",
+      "pool/main/libx/libxi/libxi6_1.8.2-1_amd64.deb",
+      "093d0903f35bb7a9f6815180ee040e6951fecf9b66c128cd72f064710210606e",
+      "78896"
+    ],
+    "libxinerama1": [
+      "2:1.1.4-3+b4",
+      "pool/main/libx/libxinerama/libxinerama1_1.1.4-3+b4_amd64.deb",
+      "49d4e1628960407b8be2880a42428e7629801715a8a5697d42c0b0ca0a479911",
+      "15992"
+    ],
+    "libxkbcommon0": [
+      "1.7.0-2",
+      "pool/main/libx/libxkbcommon/libxkbcommon0_1.7.0-2_amd64.deb",
+      "f75ee544f55acc6a271debfab3ea4ae0458afc89d81cfe1a71137e07d4895b86",
+      "112700"
+    ],
+    "libxml2": [
+      "2.12.7+dfsg+really2.9.14-2.1+deb13u3",
+      "pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3_amd64.deb",
+      "e0c6b63ce4602a036a526f60fe5e6c1586710688058d98fc1001b9b3147b7efd",
+      "699724"
+    ],
+    "libxrandr2": [
+      "2:1.5.4-1+b3",
+      "pool/main/libx/libxrandr/libxrandr2_1.5.4-1+b3_amd64.deb",
+      "11e3490de93a8bbee3daba719cb8e1325a26fb3c125525c34bdcb7deb05eb9b2",
+      "36312"
+    ],
+    "libxrender1": [
+      "1:0.9.12-1",
+      "pool/main/libx/libxrender/libxrender1_0.9.12-1_amd64.deb",
+      "9d042dfd5e613be1e02e6ddd0c5c4adef19c5eb08f6db838c2eba672c496dca4",
+      "27896"
+    ],
+    "libxshmfence1": [
+      "1.3.3-1",
+      "pool/main/libx/libxshmfence/libxshmfence1_1.3.3-1_amd64.deb",
+      "7b339e9e5b2349723d35af4df89bcc7aa456bbdf8ba1754358f9b44c3fe1f964",
+      "10884"
+    ],
+    "libz3-4": [
+      "4.13.3-1",
+      "pool/main/z/z3/libz3-4_4.13.3-1_amd64.deb",
+      "71383373523ef62d47eccf660cf6535c3febcbb3f88e54cb7a43124014b57359",
+      "8560036"
+    ],
+    "libzstd1": [
+      "1.5.7+dfsg-1",
+      "pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_amd64.deb",
+      "2f6a2aeacfc925eba8b00ac9139bc4bfccf8cacb09eb93de067074b26948eef9",
+      "303836"
+    ],
+    "mawk": [
+      "1.3.4.20250131-1",
+      "pool/main/m/mawk/mawk_1.3.4.20250131-1_amd64.deb",
+      "ade14470c4dff8921bca6ca8b1ea20eadc0f2178b48caff3c74534b17a633292",
+      "140808"
+    ],
+    "mesa-libgallium": [
+      "25.0.7-2+deb13u1",
+      "pool/main/m/mesa/mesa-libgallium_25.0.7-2+deb13u1_amd64.deb",
+      "3e610f29321cdcc61337c86e6b4031ff60f0c9915fe19e6a862ac06480620ff4",
+      "9630224"
+    ],
+    "mount": [
+      "2.41.5-0+deb13u1",
+      "pool/main/u/util-linux/mount_2.41.5-0+deb13u1_amd64.deb",
+      "eb70a615114ac40123768beb20e302554d5cb7edb33290be7e418ebe1075c878",
+      "163208"
+    ],
+    "openssl": [
+      "3.5.9-1~deb13u1",
+      "pool/main/o/openssl/openssl_3.5.9-1~deb13u1_amd64.deb",
+      "faf53a993766c81f94f35b6a31202f0dcd936e1529791790a393aa59f41c0993",
+      "1518324"
+    ],
+    "openssl-provider-legacy": [
+      "3.5.9-1~deb13u1",
+      "pool/main/o/openssl/openssl-provider-legacy_3.5.9-1~deb13u1_amd64.deb",
+      "67c70904c8d494b4631e136a6bdb692cbb44515757d63c55e7bd1d2016f9f09f",
+      "322440"
+    ],
+    "procps": [
+      "2:4.0.4-9",
+      "pool/main/p/procps/procps_4.0.4-9_amd64.deb",
+      "4db90bb6776772fc52585d6b1fbfc52ec2a85480e1b4363b743fbb2ffa2a5375",
+      "882088"
+    ],
+    "shared-mime-info": [
+      "2.4-5+b2",
+      "pool/main/s/shared-mime-info/shared-mime-info_2.4-5+b2_amd64.deb",
+      "d7d061df29326b0ca6b273ac9332168659ff1562659f0a33609657a143dd7881",
+      "759952"
+    ],
+    "systemd": [
+      "257.13-1~deb13u1",
+      "pool/main/s/systemd/systemd_257.13-1~deb13u1_amd64.deb",
+      "ee81302a1d5b7434762b6e784a572854d4b6cf6235e33e2d104ad4e1cae71ab4",
+      "3093632"
+    ],
+    "systemd-sysv": [
+      "257.13-1~deb13u1",
+      "pool/main/s/systemd/systemd-sysv_257.13-1~deb13u1_amd64.deb",
+      "3bed48042b6e40f8a3c439e79b4a4ed6a12102eb3ab66123dc43aa18f0416729",
+      "64876"
+    ],
+    "tar": [
+      "1.35+dfsg-3.1",
+      "pool/main/t/tar/tar_1.35+dfsg-3.1_amd64.deb",
+      "214c02e1aa291076a3147b8a4c4cae02fadf4c67df629186e3e313726faef1de",
+      "814968"
+    ],
+    "wget": [
+      "1.25.0-2",
+      "pool/main/w/wget/wget_1.25.0-2_amd64.deb",
+      "5649cad63c781b2dcf5a7b87d70b3bf789291cd0d6bcabc4d521211f94980683",
+      "984500"
+    ],
+    "xdg-utils": [
+      "1.2.1-2",
+      "pool/main/x/xdg-utils/xdg-utils_1.2.1-2_all.deb",
+      "01dd31db093f1e810824519200112ec3fd447ba0341f7213244525eaa289355e",
+      "75840"
+    ],
+    "xkb-data": [
+      "2.42-1",
+      "pool/main/x/xkeyboard-config/xkb-data_2.42-1_all.deb",
+      "196ff18533382f64e057ea49df2bb486bd4275a4cc0917361edb560b8756dada",
+      "789736"
+    ],
+    "zlib1g": [
+      "1:1.3.dfsg+really1.3.1-1+deb13u1",
+      "pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+      "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb",
+      "88720"
+    ]
+  },
+  "debianIndex": "be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412",
+  "images": {
+    "aspnet": [
+      "mcr.microsoft.com/dotnet/aspnet",
+      "e4b445f93a5deeb6bd7de300febceb8dd7e481ac65ccf1b474eddc3642a3010f",
+      "db13e9e7957d64b9e61e7b71f48126d899f6a36813c9ffcf1afe5bd7ab1d63fb"
+    ],
+    "python": [
+      "python",
+      "8fb4cfa1a2616d7b8e0c2175cc6ad68f5729c34ea8488c0b360d2934b7be9024",
+      "ce3ff9524414289fc922d9d5dc1de87abc77a39ff2ff5007435839f2af1d7569"
+    ],
+    "sdk": [
+      "mcr.microsoft.com/dotnet/sdk",
+      "3a48280a9a7c6276c3eeaba1efa6a08820f18c84fb9e6274c187719ecfaf9fbc",
+      "9cd0d6fa04def99891bf4d5a29eb9a3878b6041f9cc25cb389ea0df2177d23fd"
+    ],
+    "venv": [
+      "ghcr.io/samuel-santos-engineer/aiquanttradingresearch",
+      "98501ff282a7b1fb053d3abd9653acff3dde8d4182bfdfc2a9c426de462168ed",
+      "0980cab206741d9c7805a0e52945b3030d4c27a31209c33b2c029226463b8e07"
+    ]
+  },
+  "locks": {
+    "src/AIQuantTradingResearch.Application/packages.lock.json": {
+      "dependencies": {
+        "net10.0": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": {
+            "contentHash": "bwGMrRcAMWx2s/RDgja97p27rxSz2pEQW0+rX5cWAUWVETVJ/eyxGfjAl8vuG5a+lckWmPIE+vcuaZNVB5YDdw==",
+            "requested": "[10.0.3, )",
+            "resolved": "10.0.3",
+            "type": "Direct"
+          },
+          "aiquanttradingresearch.domain": {
+            "type": "Project"
+          }
+        },
+        "net10.0/linux-x64": {}
+      },
+      "version": 2
+    },
+    "src/AIQuantTradingResearch.Domain/packages.lock.json": {
+      "dependencies": {
+        "net10.0": {},
+        "net10.0/linux-x64": {}
+      },
+      "version": 2
+    },
+    "src/AIQuantTradingResearch.Infrastructure/packages.lock.json": {
+      "dependencies": {
+        "net10.0": {
+          "Microsoft.Data.Sqlite": {
+            "contentHash": "7je7UELzm131GiLYc4PpZvfKXIgIyzPM+v+tjcd/nbnuWRfgcONYKzDTqJlURxwVCFsVnlpmq6y6yn4qvR8QXQ==",
+            "dependencies": {
+              "Microsoft.Data.Sqlite.Core": "10.0.11",
+              "SQLitePCLRaw.bundle_e_sqlite3": "2.1.12",
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "requested": "[10.0.11, )",
+            "resolved": "10.0.11",
+            "type": "Direct"
+          },
+          "Microsoft.Data.Sqlite.Core": {
+            "contentHash": "hubA20AGenQ4Sx0ElWaPpB8DISjXpdx463+1zOGRslsT0e/t/06ITv+pHsop8CcJ0d8PZLfgnT7juCDVD79Dkw==",
+            "dependencies": {
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "resolved": "10.0.11",
+            "type": "Transitive"
+          },
+          "Microsoft.Extensions.DependencyInjection.Abstractions": {
+            "contentHash": "bwGMrRcAMWx2s/RDgja97p27rxSz2pEQW0+rX5cWAUWVETVJ/eyxGfjAl8vuG5a+lckWmPIE+vcuaZNVB5YDdw==",
+            "requested": "[10.0.3, )",
+            "resolved": "10.0.3",
+            "type": "Direct"
+          },
+          "SQLitePCLRaw.bundle_e_sqlite3": {
+            "contentHash": "mAgscpQMLw5/nfA1Q5oJVAT29yROUo1ifZGbbTpx/lwZpSxMUGoYbKfmvdm8oXER+RzxqBmmQzeBEVKfeHv2nw==",
+            "dependencies": {
+              "SQLitePCLRaw.lib.e_sqlite3": "2.1.12",
+              "SQLitePCLRaw.provider.e_sqlite3": "2.1.12"
+            },
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.core": {
+            "contentHash": "ETpNw9DY3ckWLgRRAeCHj+GKOuPi61aeczkXhgHexUvqoZBAYg8RYESE2J7O1M7+o6QbdSEZwrw9bfqztUVWXg==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.lib.e_sqlite3": {
+            "contentHash": "fWi8Dbknuhgg72fWinIdjXVaqO1hHL4YBBwVLnr7e1c9TAZwJ0QE38j9syW1hwx6HaqEVTwI+O07WPdZn8Rp0w==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.provider.e_sqlite3": {
+            "contentHash": "W3oH4XIfCzFrgUSDKHhN6N+dgzA5YHOR2VxX8GB6Qy7CyrJJgxPEG8NirgYWlPQC5P2jz2knSsexWu4tDUL33g==",
+            "dependencies": {
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "aiquanttradingresearch.application": {
+            "dependencies": {
+              "AIQuantTradingResearch.Domain": "[0.1.0, )",
+              "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.3, )"
+            },
+            "type": "Project"
+          },
+          "aiquanttradingresearch.domain": {
+            "type": "Project"
+          }
+        },
+        "net10.0/linux-x64": {
+          "SQLitePCLRaw.lib.e_sqlite3": {
+            "contentHash": "fWi8Dbknuhgg72fWinIdjXVaqO1hHL4YBBwVLnr7e1c9TAZwJ0QE38j9syW1hwx6HaqEVTwI+O07WPdZn8Rp0w==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          }
+        }
+      },
+      "version": 2
+    },
+    "src/AIQuantTradingResearch.Worker/packages.lock.json": {
+      "dependencies": {
+        "net10.0": {
+          "Microsoft.Data.Sqlite": {
+            "contentHash": "7je7UELzm131GiLYc4PpZvfKXIgIyzPM+v+tjcd/nbnuWRfgcONYKzDTqJlURxwVCFsVnlpmq6y6yn4qvR8QXQ==",
+            "dependencies": {
+              "Microsoft.Data.Sqlite.Core": "10.0.11",
+              "SQLitePCLRaw.bundle_e_sqlite3": "2.1.12",
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "requested": "[10.0.11, )",
+            "resolved": "10.0.11",
+            "type": "CentralTransitive"
+          },
+          "Microsoft.Data.Sqlite.Core": {
+            "contentHash": "hubA20AGenQ4Sx0ElWaPpB8DISjXpdx463+1zOGRslsT0e/t/06ITv+pHsop8CcJ0d8PZLfgnT7juCDVD79Dkw==",
+            "dependencies": {
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "resolved": "10.0.11",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.bundle_e_sqlite3": {
+            "contentHash": "mAgscpQMLw5/nfA1Q5oJVAT29yROUo1ifZGbbTpx/lwZpSxMUGoYbKfmvdm8oXER+RzxqBmmQzeBEVKfeHv2nw==",
+            "dependencies": {
+              "SQLitePCLRaw.lib.e_sqlite3": "2.1.12",
+              "SQLitePCLRaw.provider.e_sqlite3": "2.1.12"
+            },
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.core": {
+            "contentHash": "ETpNw9DY3ckWLgRRAeCHj+GKOuPi61aeczkXhgHexUvqoZBAYg8RYESE2J7O1M7+o6QbdSEZwrw9bfqztUVWXg==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.lib.e_sqlite3": {
+            "contentHash": "fWi8Dbknuhgg72fWinIdjXVaqO1hHL4YBBwVLnr7e1c9TAZwJ0QE38j9syW1hwx6HaqEVTwI+O07WPdZn8Rp0w==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.provider.e_sqlite3": {
+            "contentHash": "W3oH4XIfCzFrgUSDKHhN6N+dgzA5YHOR2VxX8GB6Qy7CyrJJgxPEG8NirgYWlPQC5P2jz2knSsexWu4tDUL33g==",
+            "dependencies": {
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "aiquanttradingresearch.application": {
+            "dependencies": {
+              "AIQuantTradingResearch.Domain": "[0.1.0, )"
+            },
+            "type": "Project"
+          },
+          "aiquanttradingresearch.domain": {
+            "type": "Project"
+          },
+          "aiquanttradingresearch.infrastructure": {
+            "dependencies": {
+              "AIQuantTradingResearch.Application": "[0.1.0, )",
+              "Microsoft.Data.Sqlite": "[10.0.11, )"
+            },
+            "type": "Project"
+          }
+        },
+        "net10.0/linux-x64": {
+          "SQLitePCLRaw.lib.e_sqlite3": {
+            "contentHash": "fWi8Dbknuhgg72fWinIdjXVaqO1hHL4YBBwVLnr7e1c9TAZwJ0QE38j9syW1hwx6HaqEVTwI+O07WPdZn8Rp0w==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          }
+        }
+      },
+      "version": 2
+    },
+    "tests/AIQuantTradingResearch.Infrastructure.Tests/packages.lock.json": {
+      "dependencies": {
+        "net10.0": {
+          "Microsoft.CodeCoverage": {
+            "contentHash": "pmTrhfFIoplzFVbhVwUquT+77CbGH+h4/3mBpdmIlYtBi9nAB+kKI6dN3A/nV4DFi3wLLx/BlHIPK+MkbQ6Tpg==",
+            "resolved": "17.14.1",
+            "type": "Transitive"
+          },
+          "Microsoft.Data.Sqlite": {
+            "contentHash": "7je7UELzm131GiLYc4PpZvfKXIgIyzPM+v+tjcd/nbnuWRfgcONYKzDTqJlURxwVCFsVnlpmq6y6yn4qvR8QXQ==",
+            "dependencies": {
+              "Microsoft.Data.Sqlite.Core": "10.0.11",
+              "SQLitePCLRaw.bundle_e_sqlite3": "2.1.12",
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "requested": "[10.0.11, )",
+            "resolved": "10.0.11",
+            "type": "CentralTransitive"
+          },
+          "Microsoft.Data.Sqlite.Core": {
+            "contentHash": "hubA20AGenQ4Sx0ElWaPpB8DISjXpdx463+1zOGRslsT0e/t/06ITv+pHsop8CcJ0d8PZLfgnT7juCDVD79Dkw==",
+            "dependencies": {
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "resolved": "10.0.11",
+            "type": "Transitive"
+          },
+          "Microsoft.NET.Test.Sdk": {
+            "contentHash": "HJKqKOE+vshXra2aEHpi2TlxYX7Z9VFYkr+E5rwEvHC8eIXiyO+K9kNm8vmNom3e2rA56WqxU+/N9NJlLGXsJQ==",
+            "dependencies": {
+              "Microsoft.CodeCoverage": "17.14.1",
+              "Microsoft.TestPlatform.TestHost": "17.14.1"
+            },
+            "requested": "[17.14.1, )",
+            "resolved": "17.14.1",
+            "type": "Direct"
+          },
+          "Microsoft.TestPlatform.ObjectModel": {
+            "contentHash": "xTP1W6Mi6SWmuxd3a+jj9G9UoC850WGwZUps1Wah9r1ZxgXhdJfj1QqDLJkFjHDCvN42qDL2Ps5KjQYWUU0zcQ==",
+            "resolved": "17.14.1",
+            "type": "Transitive"
+          },
+          "Microsoft.TestPlatform.TestHost": {
+            "contentHash": "d78LPzGKkJwsJXAQwsbJJ7LE7D1wB+rAyhHHAaODF+RDSQ0NgMjDFkSA1Djw18VrxO76GlKAjRUhl+H8NL8Z+Q==",
+            "dependencies": {
+              "Microsoft.TestPlatform.ObjectModel": "17.14.1",
+              "Newtonsoft.Json": "13.0.3"
+            },
+            "resolved": "17.14.1",
+            "type": "Transitive"
+          },
+          "Newtonsoft.Json": {
+            "contentHash": "HrC5BXdl00IP9zeV+0Z848QWPAoCr9P3bDEZguI+gkLcBKAOxix/tLEAAHC+UvDNPv4a2d18lOReHMOagPa+zQ==",
+            "resolved": "13.0.3",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.bundle_e_sqlite3": {
+            "contentHash": "mAgscpQMLw5/nfA1Q5oJVAT29yROUo1ifZGbbTpx/lwZpSxMUGoYbKfmvdm8oXER+RzxqBmmQzeBEVKfeHv2nw==",
+            "dependencies": {
+              "SQLitePCLRaw.lib.e_sqlite3": "2.1.12",
+              "SQLitePCLRaw.provider.e_sqlite3": "2.1.12"
+            },
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.core": {
+            "contentHash": "ETpNw9DY3ckWLgRRAeCHj+GKOuPi61aeczkXhgHexUvqoZBAYg8RYESE2J7O1M7+o6QbdSEZwrw9bfqztUVWXg==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.lib.e_sqlite3": {
+            "contentHash": "fWi8Dbknuhgg72fWinIdjXVaqO1hHL4YBBwVLnr7e1c9TAZwJ0QE38j9syW1hwx6HaqEVTwI+O07WPdZn8Rp0w==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "SQLitePCLRaw.provider.e_sqlite3": {
+            "contentHash": "W3oH4XIfCzFrgUSDKHhN6N+dgzA5YHOR2VxX8GB6Qy7CyrJJgxPEG8NirgYWlPQC5P2jz2knSsexWu4tDUL33g==",
+            "dependencies": {
+              "SQLitePCLRaw.core": "2.1.12"
+            },
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          },
+          "aiquanttradingresearch.application": {
+            "dependencies": {
+              "AIQuantTradingResearch.Domain": "[0.1.0, )"
+            },
+            "type": "Project"
+          },
+          "aiquanttradingresearch.domain": {
+            "type": "Project"
+          },
+          "aiquanttradingresearch.infrastructure": {
+            "dependencies": {
+              "AIQuantTradingResearch.Application": "[0.1.0, )",
+              "Microsoft.Data.Sqlite": "[10.0.11, )"
+            },
+            "type": "Project"
+          },
+          "aiquanttradingresearch.worker": {
+            "dependencies": {
+              "AIQuantTradingResearch.Application": "[0.1.0, )",
+              "AIQuantTradingResearch.Infrastructure": "[0.1.0, )"
+            },
+            "type": "Project"
+          },
+          "xunit": {
+            "contentHash": "TlXQBinK35LpOPKHAqbLY4xlEen9TBafjs0V5KnA4wZsoQLQJiirCR4CbIXvOH8NzkW4YeJKP5P/Bnrodm0h9Q==",
+            "dependencies": {
+              "xunit.analyzers": "1.18.0",
+              "xunit.assert": "2.9.3",
+              "xunit.core": "[2.9.3]"
+            },
+            "requested": "[2.9.3, )",
+            "resolved": "2.9.3",
+            "type": "Direct"
+          },
+          "xunit.abstractions": {
+            "contentHash": "pot1I4YOxlWjIb5jmwvvQNbTrZ3lJQ+jUGkGjWE3hEFM0l5gOnBWS+H3qsex68s5cO52g+44vpGzhAt+42vwKg==",
+            "resolved": "2.0.3",
+            "type": "Transitive"
+          },
+          "xunit.analyzers": {
+            "contentHash": "OtFMHN8yqIcYP9wcVIgJrq01AfTxijjAqVDy/WeQVSyrDC1RzBWeQPztL49DN2syXRah8TYnfvk035s7L95EZQ==",
+            "resolved": "1.18.0",
+            "type": "Transitive"
+          },
+          "xunit.assert": {
+            "contentHash": "/Kq28fCE7MjOV42YLVRAJzRF0WmEqsmflm0cfpMjGtzQ2lR5mYVj1/i0Y8uDAOLczkL3/jArrwehfMD0YogMAA==",
+            "resolved": "2.9.3",
+            "type": "Transitive"
+          },
+          "xunit.core": {
+            "contentHash": "BiAEvqGvyme19wE0wTKdADH+NloYqikiU0mcnmiNyXaF9HyHmE6sr/3DC5vnBkgsWaE6yPyWszKSPSApWdRVeQ==",
+            "dependencies": {
+              "xunit.extensibility.core": "[2.9.3]",
+              "xunit.extensibility.execution": "[2.9.3]"
+            },
+            "resolved": "2.9.3",
+            "type": "Transitive"
+          },
+          "xunit.extensibility.core": {
+            "contentHash": "kf3si0YTn2a8J8eZNb+zFpwfoyvIrQ7ivNk5ZYA5yuYk1bEtMe4DxJ2CF/qsRgmEnDr7MnW1mxylBaHTZ4qErA==",
+            "dependencies": {
+              "xunit.abstractions": "2.0.3"
+            },
+            "resolved": "2.9.3",
+            "type": "Transitive"
+          },
+          "xunit.extensibility.execution": {
+            "contentHash": "yMb6vMESlSrE3Wfj7V6cjQ3S4TXdXpRqYeNEI3zsX31uTsGMJjEw6oD5F5u1cHnMptjhEECnmZSsPxB6ChZHDQ==",
+            "dependencies": {
+              "xunit.extensibility.core": "[2.9.3]"
+            },
+            "resolved": "2.9.3",
+            "type": "Transitive"
+          },
+          "xunit.runner.visualstudio": {
+            "contentHash": "5mj99LvCqrq3CNi06xYdyIAXOEh+5b33F2nErCzI5zWiDdLHXiPXEWFSUAF8zlIv0ZWqjZNCwHTQeAPYbF3pCg==",
+            "requested": "[3.1.4, )",
+            "resolved": "3.1.4",
+            "type": "Direct"
+          }
+        },
+        "net10.0/linux-x64": {
+          "SQLitePCLRaw.lib.e_sqlite3": {
+            "contentHash": "fWi8Dbknuhgg72fWinIdjXVaqO1hHL4YBBwVLnr7e1c9TAZwJ0QE38j9syW1hwx6HaqEVTwI+O07WPdZn8Rp0w==",
+            "resolved": "2.1.12",
+            "type": "Transitive"
+          }
+        }
+      },
+      "version": 2
+    }
+  },
+  "packages": {
+    "microsoft.aspnetcore.app.runtime.linux-x64/10.0.13/microsoft.aspnetcore.app.runtime.linux-x64.10.0.13.nupkg": "0/onL7C/TK+A0kkCqMHWU7Ek9Y5xTgzL+Iu3f796T7tGSU+nCNELuAqvgf96Bz+eqE5hWZExam9QHQ1pQhBkIA==",
+    "microsoft.codecoverage/17.14.1/microsoft.codecoverage.17.14.1.nupkg": "J/ZZlEKHfgDMZSUtDbsaccoLC1rrETvotQMMf4n6TbfLxytdYTP3dbKxaE5x2D+bXuwoESZeSgyd24Ao3prhZg==",
+    "microsoft.data.sqlite.core/10.0.11/microsoft.data.sqlite.core.10.0.11.nupkg": "qSA/asS6KYnSUU+D3hQ74fVUFL+umd6cEF2YlI/KDl452HAJ9q/A/ruse88D7bUZycOjrXDmdh9CGuFSvc/l0Q==",
+    "microsoft.data.sqlite/10.0.11/microsoft.data.sqlite.10.0.11.nupkg": "p2iEh3fwQVfHS3NWnEpJATqaOwQeQJLweOs9iB9WEsad/E+0yysaZBpIVflTTu0yW+IaajjysxIySXZlon8n2A==",
+    "microsoft.extensions.dependencyinjection.abstractions/10.0.3/microsoft.extensions.dependencyinjection.abstractions.10.0.3.nupkg": "lny2Zd8gO8XmCYenfS7Prnul8Sa55ZX+Mu/fryKozuAlBJI/vziFTYsFNV25BRlDg+i9bvU7+cv6yj46ffE6Qw==",
+    "microsoft.net.test.sdk/17.14.1/microsoft.net.test.sdk.17.14.1.nupkg": "StGq/XXxPRDVTuHokqg1QDNWNo/NCHBF+7EAQWIt1revlYeTM/zdTEp193L1Sqtd0wIUhuT/7AiIzJKQ3HNxsw==",
+    "microsoft.netcore.app.runtime.linux-x64/10.0.13/microsoft.netcore.app.runtime.linux-x64.10.0.13.nupkg": "/REkglvNhkHTaYq+6/YVY2rjleCzgNhgJ2/7bEvpy+38SyktZh19QmNm0261frVAGv2OWM5CtxO9rK1R6JYx8g==",
+    "microsoft.testplatform.objectmodel/17.14.1/microsoft.testplatform.objectmodel.17.14.1.nupkg": "+jiozvIIOnkO3pnZf4QIuswoZBbj8e4+RTx11KkfDbrhnFLYwSfuXkI0p/7xQIBP6XWfZvEsmfCPrzy9zIo+3Q==",
+    "microsoft.testplatform.testhost/17.14.1/microsoft.testplatform.testhost.17.14.1.nupkg": "/V3Acu/lqnYDInFcadS5g+1Pd19Qd+xrdQqQ4t08i4euP9qWH6XGoyz6YldTBa6EUf2b/8cAoD8cLjzoCGATBA==",
+    "newtonsoft.json/13.0.3/newtonsoft.json.13.0.3.nupkg": "mbJSvHfRxfX3tR/U6n1WU+mWHXswYc+SB/hkOpx8yZZe68hNZGfymJu0cjsaJEkVzCMqePiU6LdIyogqfIn7kg==",
+    "sqlitepclraw.bundle_e_sqlite3/2.1.12/sqlitepclraw.bundle_e_sqlite3.2.1.12.nupkg": "KbeKXtiMrpxd7dFgsnorA1Gci/xVRDCBmkfZNdiiE1la6OdUEMtyTTJ3TBeCn9nIvZgXo5uCd9dVCji3Ay6LuA==",
+    "sqlitepclraw.core/2.1.12/sqlitepclraw.core.2.1.12.nupkg": "WgmgyKwGLTR6ZfIf1+1dFNxsOyp9GmsU9YjjeUjgz+NZnw2hyjVB0U8taT1Z1vv21s5+gvhHQ3vtpZajsMKJYg==",
+    "sqlitepclraw.lib.e_sqlite3/2.1.12/sqlitepclraw.lib.e_sqlite3.2.1.12.nupkg": "Dli+ELKNuRX0g72Uq2I2OZa5zgi4fwSXV4Je3wyF7jH9oz6AKRA9wXIzMwuVeW7RfAZdSVgIcEeZZON59LdtiA==",
+    "sqlitepclraw.provider.e_sqlite3/2.1.12/sqlitepclraw.provider.e_sqlite3.2.1.12.nupkg": "k4RCblP+Hc1JAc77crV+fFZLiZeJPaY8VjMA8kvki00Z0dohG6xxXw4qkuVyCUC2+HChbhwW+ydhmjmlUZAXUQ==",
+    "xunit.abstractions/2.0.3/xunit.abstractions.2.0.3.nupkg": "PKJri5f0qEQPFvgY6CZR9XG8JROlWSdC/ZYLkkDQuID++Egn+yWjB+Yf57AZ8U6GRlP7z33uDQ4/r5BZPer2JA==",
+    "xunit.analyzers/1.18.0/xunit.analyzers.1.18.0.nupkg": "Yy9tOAzVncE1avA2GrOJoUxTmT6fQJOcqxsg9f53Ox7Y7V//BtQ4GV9zg7qnqMzyzymabriJ55SGKb1HKbPOOA==",
+    "xunit.assert/2.9.3/xunit.assert.2.9.3.nupkg": "wfqwCKAhSWGy9P/dPqDGSIBnPW3sUJ49MEfcTqNF+5BgJwjwtHb9SE7ajYZuR8ymTd8dwxoEGnlJHiejbgDv9w==",
+    "xunit.core/2.9.3/xunit.core.2.9.3.nupkg": "cv2sO37qJkIbBL3fXDIn3EPQ2zK8LQ6FkMJNnn1xc9n8mo3ik0URA4MfUNCmwDDCx83ZiJeRrJ0y1ykasojNJg==",
+    "xunit.extensibility.core/2.9.3/xunit.extensibility.core.2.9.3.nupkg": "S0a+jmIF/DraKuJ+FfWbqXMwvpcKxjP3GdrQzz5pr3GYtgII2XfDdAhkU/5VIWqWon2R6Q31X/9sTGaU+koDaQ==",
+    "xunit.extensibility.execution/2.9.3/xunit.extensibility.execution.2.9.3.nupkg": "IidoBSrGw/KhWzZsKXIcStohj/oRFZizbWeUv+0hOFLeMJMegSW5QoGNzmjQuF8BuRtCyPQQukWSYdNnnfPAkA==",
+    "xunit.runner.visualstudio/3.1.4/xunit.runner.visualstudio.3.1.4.nupkg": "kBchYhMXhe6mbAAkCuh2wrLbxDYdj3VzNOJ3m1Q9LoCEJ6ePsFC1S3vsjj/QlY6aaQ8HeRip816tlwP0lLtb3Q==",
+    "xunit/2.9.3/xunit.2.9.3.nupkg": "3/ayVPC7NQWQENR5REbOgXYsbhoJsmpnxQa5pO4lxbjGbckOs62nsm4kLErzc8ng7V5Xz08uwVjMqaZGJiXCrg=="
+  },
+  "wheel": "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f",
+  "wheelUrl": "https://files.pythonhosted.org/packages/fa/a8/5b41e0da817d64113292ab1f8247140aac61cbf6cfd085d6a0fa77f4984f/websockets-15.0.1-py3-none-any.whl"
+}

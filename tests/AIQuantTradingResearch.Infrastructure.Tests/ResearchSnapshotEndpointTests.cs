@@ -445,6 +445,36 @@ public sealed class ResearchSnapshotEndpointTests(Xunit.Abstractions.ITestOutput
                 Assert.Equal(1000, store.Read(instrument).Candles.Count);
             }
         } // Close writer/WAL before exporting; the runtime validates its witness normally.
+        // P1 needs the same generation at three real commit boundaries. Clone
+        // only after disposal so the initial restart/rollback witness stays intact.
+        if (Environment.GetEnvironmentVariable("AIQ_P1_TRANSITIONS") == "1")
+        {
+            foreach (var phase in new[] { "revised", "expired" })
+            {
+                var next = Path.Combine(root, phase);
+                Directory.CreateDirectory(next);
+                foreach (var file in Directory.GetFiles(privateDirectory))
+                    File.Copy(file, Path.Combine(next, Path.GetFileName(file)));
+                using var candidate = new SqliteResearchStateStore(next, true);
+                foreach (var instrument in Enum.GetValues<ResearchInstrument>())
+                {
+                    var prior = candidate.Read(instrument);
+                    var batch = phase == "revised"
+                        // Reset from the start of the post-gap segment so all 405
+                        // observations participate in the revised classification.
+                        ? new[] { ResearchTestDirectory.Candle(601, instrument, 101),
+                                  ResearchTestDirectory.Candle(1005, instrument, 104) }.AsEnumerable()
+                        : Enumerable.Range(1006, 1001).Where(n => n != 1500)
+                            .Select(n => ResearchTestDirectory.Candle(n, instrument, 102));
+                    candidate.Commit(new(instrument, Now, TimeSpan.Zero), new(batch), prior.Generation, prior.Version);
+                    var committed = candidate.Read(instrument);
+                    Assert.Equal(prior.Generation, committed.Generation);
+                    Assert.True(committed.Version > prior.Version);
+                    Assert.Equal(1000, committed.Candles.Count);
+                }
+                privateDirectory = next;
+            }
+        }
         var tls = Path.Combine(root, "tls"); Directory.CreateDirectory(tls);
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=wp07-research", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);

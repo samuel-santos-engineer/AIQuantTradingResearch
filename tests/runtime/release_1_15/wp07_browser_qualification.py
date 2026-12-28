@@ -127,10 +127,157 @@ class Browser:
         self.call('Input.dispatchMouseEvent', type='mouseReleased', **rect, button='left', clickCount=1)
 
 
+def chart_digest(graph):
+    assert len(graph['candleTimes']) == len(graph['closes']) == 1000
+    rows = [(stamp, float(value).hex()) for stamp, value in zip(graph['candleTimes'], graph['closes'])]
+    return hashlib.sha256(json.dumps([graph['identity'], rows], sort_keys=True).encode()).hexdigest()
+
+
+def paired_matrix(browser, opener, port_number, url, lifecycle, result):
+    from datetime import datetime, timedelta
+    from decimal import Decimal
+    from urllib.parse import urlsplit
+
+    def preset(page, count):
+        def matches():
+            graph = page.graph()
+            if not graph or len(graph['candleTimes']) != 1000:
+                return False
+            left, right = (datetime.fromisoformat(v.rstrip('Z')) for v in graph['x'])
+            stamps = graph['candleTimes']
+            return (left == datetime.fromisoformat(stamps[-count].rstrip('Z')) and
+                    right == datetime.fromisoformat(stamps[-1].rstrip('Z')) + timedelta(minutes=1))
+        wait_for(matches, seconds=8)
+
+    def compare(graph):
+        rows = browser.js("""Array.from(document.querySelectorAll(
+            '.st-key-r115_candle_comparison table tr'),r=>Array.from(r.cells,c=>c.innerText.trim()))""")
+        table = {row[0]: row[1:] for row in rows if row}
+        assert table['UTC'] == [graph['candleTimes'][0], graph['candleTimes'][-1]]
+        a, b = map(Decimal, table['Close'])
+        assert [float(a), float(b)] == [graph['closes'][0], graph['closes'][-1]]
+        assert Decimal(table['Close difference (B minus A)'][0]) == b - a
+        assert Decimal(table['Close change % ((B minus A) / A close * 100)'][0]) == (
+            (b-a)*100/a).quantize(Decimal('0.000001'))
+        return b
+
+    def text():
+        return browser.js('document.body.innerText')
+
+    def check_urls(page):
+        for item in page.urls:
+            parsed = urlsplit(item)
+            if parsed.scheme in ('http', 'https', 'ws', 'wss'):
+                assert parsed.hostname == 'wp07-ui' and parsed.port == 8501
+
+    control = Browser(json.load(opener.open(
+        f'http://127.0.0.1:{port_number}/json/version', timeout=2))['webSocketDebuggerUrl'])
+    context = control.call('Target.createBrowserContext')['browserContextId']
+    target = control.call('Target.createTarget', url='about:blank', browserContextId=context)['targetId']
+    targets = json.load(opener.open(f'http://127.0.0.1:{port_number}/json', timeout=2))
+    second = Browser(next(t['webSocketDebuggerUrl'] for t in targets if t['id'] == target))
+    try:
+        second.call('Network.enable')
+        second.call('Page.navigate', url=url)
+        fresh = wait_for(second.graph)
+        assert fresh['instrument'] == 'BTC/USD' and len(fresh['candleTimes']) == 1000
+        preset(second, 300)
+        second.select('Retained candles', 100)
+        preset(second, 100)
+        browser.call('Page.bringToFront')
+        assert browser.graph()['instrument'] == 'ETH/USD'
+        for count in (100, 1000, 300):
+            browser.select('Retained candles', count)
+            preset(browser, count)
+            preset(second, 100)
+            assert second.graph()['instrument'] == 'BTC/USD'
+        result['cases']['presets_sessions'] = 'PASS'
+        before = browser.graph()
+        assert before['shapes'] and len(before['candleTimes']) == 1000
+        assert chart_digest(before) == result['charts']['eth']
+        assert chart_digest(fresh) == result['charts']['btc']
+        close = compare(before)
+        browser.drag()
+        wait_for(lambda: browser.graph()['x'] != before['x'])
+        time.sleep(1)
+        zoom = browser.graph()['x']
+        lifecycle('revised')
+        browser.click('Refresh')
+        wait_for(lambda: browser.graph()['identity'] != before['identity'])
+        revised = browser.graph()
+        assert revised['candleTimes'] == before['candleTimes'] and revised['x'] == zoom
+        assert compare(revised) != close
+        result['charts']['revised'] = chart_digest(revised)
+        assert second.graph()['identity'] == fresh['identity']
+        result['cases']['revision_comparison_viewport'] = 'PASS'
+        lifecycle('expired')
+        browser.click('Refresh')
+        wait_for(lambda: 'Historical viewport expired from retained history' in text())
+        expired = wait_for(lambda: (g if (g:=browser.graph()) and g['identity'] != revised['identity'] else None))
+        assert expired['candleTimes'][0] > revised['candleTimes'][-1] and expired['x'] == zoom
+        compare(expired)
+        result['charts']['expired'] = chart_digest(expired)
+        browser.click('Return to Live')
+        preset(browser, 300)
+        assert 'Historical viewport expired' not in text()
+        result['cases']['retention_expiry'] = 'PASS'
+        toggle = """document.querySelector('input[aria-label="Refresh every 60 seconds while this page is open"]')"""
+        browser.js(toggle + '.click()')
+        wait_for(lambda: browser.js(toggle + '.checked'))
+        time.sleep(1)
+        sync = next(line for line in text().splitlines() if line.startswith('Transformation date:'))
+        assert 'Last successful sync:' in sync
+        began = time.monotonic()
+        wait_for(lambda: any(line.startswith('Transformation date:') and 'Last successful sync:' in line
+                             and line.split('Last successful sync:')[-1] != sync.split('Last successful sync:')[-1]
+                             for line in text().splitlines()), seconds=75)
+        elapsed = time.monotonic() - began
+        assert 55 <= elapsed <= 75
+        browser.js(toggle + '.click()')
+        assert browser.graph()['identity'] == expired['identity']
+        result['cases']['real_timer'] = 'PASS'
+        check_urls(browser)
+        check_urls(second)
+    finally:
+        second.ws.close()
+        control.call('Target.disposeBrowserContext', browserContextId=context)
+        control.ws.close()
+
+
+def sandbox_status(browser, process):
+    # Verify a live renderer and Chrome's own sandbox diagnostics, not just launch flags.
+    browser.call('Page.navigate', url='chrome://sandbox/')
+    status = wait_for(lambda: browser.js('document.body.innerText') if
+                      browser.js("document.body.innerText.includes('Seccomp-BPF')") else None, seconds=10)
+    import re
+    for feature in ('PID namespaces', 'Network namespaces', 'Seccomp-BPF sandbox'):
+        assert re.search(feature + r'\s+Yes\b', status)
+    browser.call('Page.navigate', url='data:text/html,<title>renderer-ready</title>')
+    wait_for(lambda: browser.js('document.title') == 'renderer-ready', seconds=5)
+    assert process.poll() is None and os.getuid() == 12003
+    renderers = 0
+    for entry in Path('/proc').glob('[0-9]*'):
+        try:
+            cmd = (entry/'cmdline').read_bytes().split(b'\0')
+            if b'--type=renderer' not in cmd:
+                continue
+            info = (entry/'status').read_text()
+            assert b'--no-sandbox' not in cmd and 'Seccomp:\t2' in info and 'NoNewPrivs:\t1' in info
+            assert len(next(line for line in info.splitlines() if line.startswith('NSpid:')).split()) >= 3
+            renderers += 1
+        except FileNotFoundError:
+            continue
+    assert renderers
+
+
 def external_main():
     """Actual container UI only; never start a Windows replacement UI/backend."""
     url = os.environ['AIQ_WP07_EXTERNAL_UI_URL']
-    assert url.startswith('http://127.0.0.1:')
+    hosted = sys.platform == 'linux' and os.environ.get('AIQ_P1') in ('probe', 'matrix')
+    if hosted:
+        assert url == 'http://wp07-ui:8501' and __debug__
+    else:
+        assert url.startswith('http://127.0.0.1:')
     output = Path(tempfile.mkdtemp(prefix='aiq-wp07-linux-browser-'))
     result = dict(PUBLIC_RUNTIME_VERIFIED=False, mode='actual-linux-container-ui', cases={})
     process = browser = None
@@ -143,16 +290,25 @@ def external_main():
     try:
         chrome_port = port()
         chrome = Path(os.environ.get('PROGRAMFILES', 'C:/Program Files')) / 'Google/Chrome/Application/chrome.exe'
+        if hosted:
+            chrome = Path('/opt/google/chrome/chrome')
         process = subprocess.Popen([str(chrome), '--headless=new', '--disable-gpu', '--no-first-run',
             '--disable-background-networking', '--disable-component-update', '--disable-sync',
             '--remote-allow-origins=http://localhost', '--user-data-dir='+str(output/'profile'),
             '--remote-debugging-address=127.0.0.1', '--remote-debugging-port='+str(chrome_port), 'about:blank'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0 if hosted else subprocess.CREATE_NO_WINDOW,
+            env={k:v for k,v in os.environ.items() if k != 'AIQ_RESEARCH_API_KEY'} if hosted else None)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         targets = wait_for(lambda: json.load(opener.open(f'http://127.0.0.1:{chrome_port}/json', timeout=2)))
         browser = Browser(next(t['webSocketDebuggerUrl'] for t in targets if t['type']=='page'))
         browser.call('Page.enable'); browser.call('Network.enable')
         result['browser'] = browser.call('Browser.getVersion')['product']
+        if hosted:
+            assert result['browser'].endswith('/159.0.8154.112')
+            sandbox_status(browser, process)
+            if os.environ['AIQ_P1'] == 'probe':
+                result['result'] = 'SANDBOX'
+                return
         browser.call('Page.navigate', url=url)
         graph = wait_for(browser.graph)
         assert graph['instrument']=='BTC/USD' and len(graph['candleTimes'])==1000
@@ -178,10 +334,20 @@ def external_main():
         wait_for(lambda: 'Connected |' in browser.js('document.body.innerText'))
         assert browser.graph()['closes']==eth['closes']
         result['cases']['restart_reconnect'] = 'PASS'
+        if hosted:
+            result['charts'] = dict(btc=chart_digest(graph), eth=chart_digest(eth))
+            paired_matrix(browser, opener, chrome_port, url, lifecycle, result)
         text = browser.js('document.body.innerText')
-        assert 'Transformed educational values' in text and os.environ['AIQ_RESEARCH_API_KEY'] not in text+json.dumps(browser.graph())
+        if hosted:
+            import re
+            assert 'Transformed educational values' in text
+            visible = text + json.dumps(browser.graph())
+            assert not any(hashlib.sha256(token.encode()).hexdigest() == os.environ['AIQ_P1_KEY_HASH']
+                           for token in re.findall(r'(?=([A-Za-z0-9+/]{43}=))', visible))
+        else:
+            assert 'Transformed educational values' in text and os.environ['AIQ_RESEARCH_API_KEY'] not in text+json.dumps(browser.graph())
         from urllib.parse import urlparse
-        unexpected = [u for u in browser.urls if urlparse(u).scheme in ('http','https') and urlparse(u).hostname not in ('127.0.0.1','localhost')]
+        unexpected = [u for u in browser.urls if urlparse(u).scheme in ('http','https') and urlparse(u).hostname not in (('wp07-ui',) if hosted else ('127.0.0.1','localhost'))]
         assert not unexpected, unexpected
         result['cases']['no_CDN_or_browser_upstream'] = 'PASS'
         result['plotlyJs'] = browser.graph_js('g.dataset.plotlyVersion')
@@ -190,6 +356,9 @@ def external_main():
         (output/'chart.png').write_bytes(raw); result['screenshotSha256']=hashlib.sha256(raw).hexdigest()
         result['result']='PASS'
     except Exception as error:
+        if hosted:
+            result['result'] = 'FAIL'
+            raise SystemExit(1) from None
         result['result']='FAIL';result['error']=str(error)
         raise
     finally:
@@ -202,7 +371,10 @@ def external_main():
             try: process.wait(timeout=10)
             except subprocess.TimeoutExpired: process.kill();process.wait(timeout=5)
         (output/'result.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8',newline='\n')
-        print(json.dumps(result),flush=True)
+        if hosted:
+            print(json.dumps({k: result[k] for k in ('result', 'cases', 'charts') if k in result}), flush=True)
+        else:
+            print(json.dumps(result),flush=True)
 
 
 def main():
