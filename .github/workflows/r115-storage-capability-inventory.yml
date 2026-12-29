@@ -1,0 +1,295 @@
+name: R1.15 read-only storage capability inventory
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: r115-hosted-paired-synthetic
+  cancel-in-progress: false
+jobs:
+  inventory:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Report idle capabilities only
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec 2>/dev/null
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REPOSITORY" == samuel-santos-engineer/AIQuantTradingResearch ]]
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ $EUID != 0 && $UID != 0 && -n "$RUNNER_TEMP" ]]
+          # A single five-second outer ceiling also covers the package query.
+          exec /usr/bin/timeout --signal=KILL 5s /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+            /usr/bin/python3 -IB - "$RUNNER_TEMP" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import selectors
+          import shutil
+          import stat
+          import subprocess
+          import sys
+          import time
+
+          started = time.monotonic()
+          packages = ('docker-ce', 'containerd.io', 'util-linux', 'e2fsprogs')
+          tools = ('losetup', 'fallocate', 'mkfs.ext4', 'unshare', 'dockerd', 'containerd',
+                   'runc', 'quota', 'repquota', 'setquota')
+          report = {}
+          stage = 'identity'
+
+
+          def require(condition):
+              if not condition:
+                  raise ValueError()
+
+
+          def number(text):
+              require(re.fullmatch(r'0|[1-9][0-9]{0,19}', text))
+              value = int(text)
+              require(value < 2**64)
+              return value
+
+
+          def read(path, cap=4096):
+              with Path(path).open('rb') as source:
+                  data = source.read(cap + 1)
+              require(0 < len(data) <= cap and data.endswith(b'\n') and b'\0' not in data)
+              return data[:-1].decode('ascii')
+
+
+          def query():
+              # No package scripts or service binaries. Reject warnings and overflow.
+              args = ('/usr/bin/dpkg-query', '-W', '-f=${Package}\\t${Status}\\t${Version}\\n', *packages)
+              buf = bytearray()
+              end = time.monotonic() + 2
+              with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE) as proc:
+                  try:
+                      with selectors.DefaultSelector() as poll:
+                          for stream in (proc.stdout, proc.stderr):
+                              poll.register(stream, selectors.EVENT_READ)
+                          while poll.get_map():
+                              ready = poll.select(end - time.monotonic())
+                              require(ready and time.monotonic() < end)
+                              for key, _ in ready:
+                                  block = os.read(key.fd, 1024)
+                                  if not block:
+                                      poll.unregister(key.fileobj)
+                                      continue
+                                  require(key.fileobj is proc.stdout and len(buf) + len(block) <= 1024)
+                                  buf.extend(block)
+                      require(proc.wait(timeout=end - time.monotonic()) == 0)
+                  finally:
+                      if proc.poll() is None:
+                          proc.kill()
+              return bytes(buf)
+
+
+          def valid_version(value):
+              return len(value) <= 64 and re.fullmatch(
+                  r'(?:[0-9]++:)?[0-9]++(?:\.[0-9]++)++(?:[-+~.]?(?:[0-9]++|ubuntu|noble|exp|deb|build))*', value)
+
+
+          def versions(data):
+              require(data.endswith(b'\n'))
+              found = {}
+              for line in data[:-1].decode('ascii').split('\n'):
+                  name, status, version = line.split('\t')
+                  require(name in packages and name not in found and status == 'install ok installed')
+                  require(valid_version(version))
+                  found[name] = version
+              require(set(found) == set(packages))
+              return found
+
+
+          def mounts(text):
+              entries = {}
+              for row in text.split('\n'):
+                  fields = row.split()
+                  sep = fields.index('-', 6)
+                  require(len(fields) == sep + 4 and fields[4].startswith('/'))
+                  point = Path(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), fields[4]))
+                  entries.setdefault(point, []).append((fields, sep))
+              return entries
+
+
+          def storage(path, entries):
+              require(path.is_absolute() and path.resolve(strict=True) == path)
+              info = path.stat()
+              require(stat.S_ISDIR(info.st_mode))
+              point = next(p for p in (path, *path.parents) if p in entries)
+              (fields, sep), = entries[point]
+              require(fields[2] == f'{os.major(info.st_dev)}:{os.minor(info.st_dev)}')
+              opts = set(fields[5].split(',') + fields[-1].split(','))
+              propagation = fields[6:sep]
+              require(all(re.fullmatch(r'(?:shared|master|propagate_from):[1-9][0-9]*|unbindable', x)
+                          for x in propagation))
+              require(not ('noquota' in opts and opts & {'prjquota', 'pquota', 'usrquota', 'grpquota', 'quota'}))
+              require(not ('pqnoenforce' in opts and opts & {'prjquota', 'pquota'}))
+              require(len(propagation) == len({x.split(':')[0] for x in propagation}))
+              require('unbindable' not in propagation or len(propagation) == 1)
+              fs = os.statvfs(path)
+              require(0 < fs.f_frsize and 0 <= fs.f_bavail <= fs.f_bfree <= fs.f_blocks)
+              require(0 <= fs.f_favail <= fs.f_ffree <= fs.f_files)
+              kind = fields[sep + 1]
+              return dict(total_bytes=fs.f_blocks * fs.f_frsize, available_bytes=fs.f_bavail * fs.f_frsize,
+                          total_inodes=fs.f_files, available_inodes=fs.f_favail,
+                          ext4=kind == 'ext4', xfs=kind == 'xfs', writable='rw' in opts and 'ro' not in opts,
+                          shared=any(x.startswith('shared:') for x in propagation),
+                          slave=any(x.startswith('master:') for x in propagation),
+                          unbindable='unbindable' in propagation,
+                          project_option=bool(opts & {'prjquota', 'pquota', 'pqnoenforce'}),
+                          project_enforced_option=bool(opts & {'prjquota', 'pquota'}) and
+                          not opts & {'noquota', 'pqnoenforce'},
+                          user_option=bool(opts & {'usrquota', 'uquota', 'quota'}),
+                          group_option=bool(opts & {'grpquota', 'gquota'}))
+
+
+          def limits(entries):
+              root = Path('/sys/fs/cgroup')
+              (fields, sep), = entries[root]
+              require(fields[3] == '/' and fields[sep + 1] == 'cgroup2')
+              membership = read('/proc/self/cgroup')
+              require(re.fullmatch(r'0::/(?:[a-zA-Z0-9_.@:-]+(?:/[a-zA-Z0-9_.@:-]+)*)?', membership))
+              parts = membership[4:].split('/') if membership != '0::/' else []
+              require(len(parts) <= 16 and not {'.', '..'} & set(parts))
+              controllers = read(root/'cgroup.controllers').split()
+              require(controllers and len(controllers) == len(set(controllers)))
+              require(all(re.fullmatch('[a-z][a-z0-9_]*', item) for item in controllers))
+              result = {key: key in controllers for key in ('cpu', 'memory', 'pids', 'io', 'cpuset')}
+              # A namespace can expose a limited cgroup as its apparent root.
+              # Only the root may omit both files. A failed read after a
+              # successful lookup is never evidence of an absent limit.
+              ceilings = {'memory': [], 'memory.swap': []}
+              node = root
+              for depth in range(len(parts) + 1):
+                  if depth:
+                      node /= parts[depth - 1]
+                      require(node not in entries and stat.S_ISDIR(node.lstat().st_mode))
+                  missing = 0
+                  for key, finite in ceilings.items():
+                      path = node/(key + '.max')
+                      require(path not in entries)
+                      try:
+                          mode = path.lstat().st_mode
+                      except FileNotFoundError:
+                          require(depth == 0)
+                          missing += 1
+                          continue
+                      require(stat.S_ISREG(mode))
+                      value = read(path)
+                      if value != 'max':
+                          finite.append(number(value))
+                  require(missing in (0, 2))
+              for key, finite in ceilings.items():
+                  result[key + '_limited'] = bool(finite)
+                  if finite:
+                      result[key + '_max_bytes'] = min(finite)
+              return result
+
+
+          def inventory():
+              global stage
+              require(os.getuid() == os.geteuid() != 0)
+              stage = 'commands'
+              report['commands'] = {tool: shutil.which(tool) is not None for tool in tools}
+              stage = 'packages'
+              report['versions'] = versions(query())
+              stage = 'filesystems'
+              supported = []
+              for line in read('/proc/filesystems').split('\n'):
+                  match = re.fullmatch(r'(?:nodev)?\s+([a-zA-Z0-9_.-]+)', line)
+                  require(match)
+                  supported.append(match[1])
+              require(len(supported) == len(set(supported)))
+              report['ext4'] = 'ext4' in supported
+              report['overlay'] = 'overlay' in supported
+              try:
+                  mode = Path('/dev/loop-control').lstat().st_mode
+                  require(stat.S_ISCHR(mode))
+                  report['loop_control'] = True
+              except FileNotFoundError:
+                  report['loop_control'] = False
+              stage = 'storage'
+              entries = mounts(read('/proc/self/mountinfo', 256 * 1024))
+              report['root'] = storage(Path('/'), entries)
+              report['temp'] = storage(Path(sys.argv[1]), entries)
+              stage = 'limits'
+              group = report['cgroup_v2'] = limits(entries)
+              stage = 'memory'
+              available, = [line for line in read('/proc/meminfo', 16384).split('\n')
+                            if line.startswith('MemAvailable:')]
+              match = re.fullmatch(r'MemAvailable: +([0-9]+) kB', available)
+              require(match)
+              ram = report['available_ram_bytes'] = number(match[1]) * 1024
+              stage = 'core'
+              pattern = read('/proc/sys/kernel/core_pattern')
+              require(pattern.isprintable() and pattern.strip() and len(pattern) <= 256)
+              require(not pattern.startswith('@') and pattern.strip() == pattern and pattern != '|')
+              report['core_pipe'] = pattern.startswith('|')
+              report['core_absolute_file'] = pattern.startswith('/')
+              report['core_relative_file'] = not pattern.startswith(('|', '/'))
+              stage = 'insufficient'
+              require(all(report['commands'].values()) and report['loop_control'])
+              require(report['ext4'] and report['overlay'] and all(group[k] for k in ('cpu', 'memory', 'pids')))
+              for item in (report['root'], report['temp']):
+                  require(item['writable'] and (item['ext4'] or item['xfs']) and item['available_inodes'] > 0)
+                  require(item['available_bytes'] >= 8 * 1024**3)
+              # Idle lower bound only, based on the existing 2 GiB SDK limit.
+              require(min(ram, group.get('memory_max_bytes', ram)) >= 2 * 1024**3)
+
+
+          def encode():
+              require(report['inventory'] in ('identity', 'commands', 'packages', 'filesystems', 'storage',
+                                              'limits', 'memory', 'core', 'insufficient', 'complete'))
+              disk = set('total_bytes available_bytes total_inodes available_inodes ext4 xfs writable shared slave '
+                         'unbindable project_option project_enforced_option user_option group_option'.split())
+              limits = {'cpu', 'memory', 'pids', 'io', 'cpuset', 'memory_limited', 'memory.swap_limited'}
+              if 'cgroup_v2' in report:
+                  for key in ('memory', 'memory.swap'):
+                      if report['cgroup_v2'][key + '_limited']:
+                          limits.add(key + '_max_bytes')
+              groups = {'commands': set(tools), 'root': disk, 'temp': disk, 'cgroup_v2': limits}
+              allowed = set(groups) | {'versions', 'inventory', 'ext4', 'overlay', 'loop_control',
+                                       'available_ram_bytes', 'core_pipe', 'core_absolute_file', 'core_relative_file'}
+              require(set(report) <= allowed)
+              if report['inventory'] == 'complete':
+                  require(set(report) == allowed)
+              for key, value in report.items():
+                  if key == 'inventory':
+                      continue
+                  if key == 'versions':
+                      require(set(value) == set(packages) and all(valid_version(v) for v in value.values()))
+                      continue
+                  if key in groups:
+                      require(type(value) is dict and set(value) == groups[key])
+                  for name, field in (value.items() if key in groups else [(key, value)]):
+                      if name.endswith(('_bytes', '_inodes')):
+                          require(type(field) is int and 0 <= field < 2**64)
+                      else:
+                          require(type(field) is bool)
+              line = json.dumps(report, sort_keys=True, separators=(',', ':')).encode('ascii') + b'\n'
+              require(len(line) <= 4096)
+              return line
+
+
+          try:
+              inventory()
+              stage = 'complete'
+          except BaseException:
+              pass
+          try:
+              report['inventory'] = stage
+              line = encode()
+              require(time.monotonic() - started < 5)
+          except BaseException:
+              line = b'{"inventory":"invalid_report"}\n'
+              stage = 'invalid_report'
+          sys.stdout.buffer.write(line)
+          sys.exit(0 if stage == 'complete' else 1)
+          PY
