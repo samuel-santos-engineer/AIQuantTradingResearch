@@ -32,8 +32,8 @@ jobs:
           export start
           control="$root/control"
           mkdir "$control" "$root/source"
-          # Sample before fetch and through checkout removal. Never grant the sampler
-          # elevated access. Refuse unobservable storage rather than subtract host frees.
+          # Sample through checkout removal. Only explicitly denied daemon stores
+          # may use the two fixed host metadata commands below.
           env -i PATH=/usr/bin:/bin HOME="$root" python3 -IB - "$root" <<'DISKPY' &
           import json
           import os
@@ -70,9 +70,6 @@ jobs:
                   reason = 'denied'
               elif isinstance(error, subprocess.CalledProcessError):
                   reason = 'command_failed'
-                  if stage.startswith('enumerate_') and isinstance(error.stderr, bytes):
-                      if any(line.endswith(b': Permission denied') for line in error.stderr.splitlines()):
-                          reason = 'denied'
               elif isinstance(error, FileNotFoundError):
                   reason = 'missing'
               elif isinstance(error, OSError):
@@ -95,9 +92,103 @@ jobs:
 
 
           def command(*args):
-              # Inspect only the C-locale denial suffix from du. Never print command data.
-              stderr = subprocess.PIPE if args[0] == 'du' else subprocess.DEVNULL
-              return subprocess.check_output(args, stderr=stderr, timeout=5).decode().strip()
+              return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=5).decode().strip()
+
+
+          def measure(args):
+              # Direct argv only. Bound each pipe and the entire command, including EOF.
+              import selectors
+              end = time.monotonic() + 5
+              with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}) as proc:
+                  out, err = bytearray(), bytearray()
+                  try:
+                      with selectors.DefaultSelector() as poll:
+                          poll.register(proc.stdout, selectors.EVENT_READ, (out, 512))
+                          poll.register(proc.stderr, selectors.EVENT_READ, (err, 16384))
+                          while poll.get_map():
+                              ready = poll.select(end - time.monotonic())
+                              if not ready or time.monotonic() >= end:
+                                  raise subprocess.TimeoutExpired(args, 5)
+                              for key, _ in ready:
+                                  chunk = os.read(key.fd, 4096)
+                                  if not chunk:
+                                      poll.unregister(key.fileobj)
+                                      continue
+                                  buf, cap = key.data
+                                  require(len(buf) + len(chunk) <= cap)
+                                  buf.extend(chunk)
+                      rc = proc.wait(timeout=end - time.monotonic())
+                  finally:
+                      if proc.poll() is None:
+                          proc.terminate()
+                          try:
+                              proc.wait(timeout=.2)
+                          except subprocess.TimeoutExpired:
+                              proc.kill()
+              return rc, bytes(out), bytes(err)
+
+
+          def denied(err, path):
+              # GNU du in LC_ALL=C. Reject mixed errors, truncated lines, escapes,
+              # unrelated paths and dot components. Never use stderr as a command input.
+              import re
+              prefix = re.escape(str(path).encode('ascii'))
+              pattern = rb"du: cannot (?:read directory|access) '" + prefix + rb"(?:/(?!\.{1,2}(?:/|'))[A-Za-z0-9_.+-]+)*': Permission denied"
+              lines = err[:-1].split(b'\n')
+              return (err.endswith(b'\n') and len(lines) == len(set(lines))
+                      and all(re.fullmatch(pattern, line) for line in lines))
+
+
+          def verify_store(path, device):
+              import stat
+              require(path.resolve(strict=True) == path)
+              for part in (*path.parents, path):
+                  meta = part.lstat()
+                  require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == 0 and not meta.st_mode & 0o022)
+              require(meta.st_dev == device)
+              mounts = Path('/proc/self/mountinfo').read_text().splitlines()
+              require(mounts)
+              for row in mounts:
+                  target = Path(row.split()[4])
+                  require(target.is_absolute() and target != path and path not in target.parents)
+              return meta.st_ino
+
+
+          observed = set()
+
+
+          def allocated(path, label, device):
+              import re
+              rc, out, err = measure(('du', '-s', '-B1', '--', str(path)))
+              row = rb'([1-9][0-9]{0,19})\t' + re.escape(os.fsencode(path)) + rb'\n'
+              partial = 0
+              if rc:
+                  if rc != 1 or label == 'job' or not denied(err, path):
+                      raise subprocess.CalledProcessError(rc, 'du')
+                  # A denied walk can emit an incomplete summary. Never charge it.
+                  if out:
+                      summary = re.fullmatch(row, out)
+                      require(summary)
+                      partial = int(summary[1])
+                  if label == 'docker' and path == Path('/var/lib/docker'):
+                      argv = ('sudo', '-n', '/usr/bin/du', '-s', '-B1', '--', '/var/lib/docker')
+                  elif label == 'containerd' and path == Path('/var/lib/containerd'):
+                      argv = ('sudo', '-n', '/usr/bin/du', '-s', '-B1', '--', '/var/lib/containerd')
+                  else:
+                      raise Gate()
+                  mark('observer_path_' + label)
+                  inode = verify_store(path, device)
+                  mark('observer_' + label)
+                  if label not in observed:
+                      observed.add(label)
+                      print('API_UI metadata_observer=' + label + ' reason=denied', flush=True)
+                  rc, out, err = measure(argv)
+                  require(rc == 0)
+                  require(verify_store(path, device) == inode)
+              match = re.fullmatch(row, out)
+              require(not err and match and int(match[1]) >= partial)
+              return int(match[1])
 
 
           def inspect_text(*args):
@@ -244,10 +335,7 @@ jobs:
                       used = 0
                       for path, label in zip(paths, roots, strict=True):
                           mark('enumerate_' + label)
-                          row = command('du', '-s', '-B1', '--', str(path))
-                          size, location = row.split('\t')
-                          require(location == str(path) and size.isdecimal() and int(size) > 0)
-                          used += int(size)
+                          used += allocated(path, label, device)
                   total += used
               # Margin for transient CLI output and control files.
               mark('budget')
