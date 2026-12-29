@@ -1,0 +1,493 @@
+name: R1.15 API and Streamlit server synthetic screening
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: r115-hosted-paired-synthetic
+  cancel-in-progress: false
+jobs:
+  screen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify revision and launch isolated screening
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only fixed diagnostic fields may reach the job log.
+          exec 2>/dev/null
+          stage=event
+          trap 'rc=$?; printf "API_UI foreground=%s exit=%d cleanup=not_started\n" "$stage" "$rc"' EXIT
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          stage=repository
+          [[ "$GITHUB_REPOSITORY" == samuel-santos-engineer/AIQuantTradingResearch ]]
+          stage=revision_guard
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          stage=runner
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          stage=scratch_setup
+          umask 077
+          root=$(mktemp -d)
+          start=$(date +%s)
+          export start
+          control="$root/control"
+          mkdir "$control" "$root/source"
+          # Sample through checkout removal. Only explicitly denied daemon stores
+          # may use the two fixed host metadata commands below.
+          env -i PATH=/usr/bin:/bin HOME="$root" python3 -IB - "$root" <<'DISKPY' &
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import time
+
+          root = Path(sys.argv[1])
+          control = root/'control'
+          limit = 8 * 1024**3
+
+
+          stage = 'startup'
+          first = None
+          pulse = False
+          final_sample = 'not_attempted'
+          roots = ('job', 'docker', 'containerd')
+
+
+          def mark(name):
+              global stage
+              stage = name
+
+
+          def record(error):
+              global first
+              if first is not None:
+                  return
+              reason = 'unknown'
+              if isinstance(error, subprocess.TimeoutExpired):
+                  reason = 'timeout'
+              elif isinstance(error, PermissionError):
+                  reason = 'denied'
+              elif isinstance(error, subprocess.CalledProcessError):
+                  reason = 'command_failed'
+              elif isinstance(error, FileNotFoundError):
+                  reason = 'missing'
+              elif isinstance(error, OSError):
+                  reason = 'io_error'
+              elif isinstance(error, Gate):
+                  reason = 'rejected'
+              elif isinstance(error, (ValueError, TypeError, KeyError, IndexError)):
+                  reason = 'malformed'
+              first = (stage, reason)
+              print('API_UI sampler_first=%s reason=%s' % first, flush=True)
+
+
+          class Gate(Exception):
+              pass
+
+
+          def require(value):
+              if not value:
+                  raise Gate()
+
+
+          def command(*args):
+              return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=5).decode().strip()
+
+
+          def measure(args):
+              # Direct argv only. Bound each pipe and the entire command, including EOF.
+              import selectors
+              end = time.monotonic() + 5
+              with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}) as proc:
+                  out, err = bytearray(), bytearray()
+                  try:
+                      with selectors.DefaultSelector() as poll:
+                          poll.register(proc.stdout, selectors.EVENT_READ, (out, 512))
+                          poll.register(proc.stderr, selectors.EVENT_READ, (err, 16384))
+                          while poll.get_map():
+                              ready = poll.select(end - time.monotonic())
+                              if not ready or time.monotonic() >= end:
+                                  raise subprocess.TimeoutExpired(args, 5)
+                              for key, _ in ready:
+                                  chunk = os.read(key.fd, 4096)
+                                  if not chunk:
+                                      poll.unregister(key.fileobj)
+                                      continue
+                                  buf, cap = key.data
+                                  require(len(buf) + len(chunk) <= cap)
+                                  buf.extend(chunk)
+                      rc = proc.wait(timeout=end - time.monotonic())
+                  finally:
+                      if proc.poll() is None:
+                          proc.terminate()
+                          try:
+                              proc.wait(timeout=.2)
+                          except subprocess.TimeoutExpired:
+                              proc.kill()
+              return rc, bytes(out), bytes(err)
+
+
+          def denied(err, path):
+              # GNU du in LC_ALL=C. Reject mixed errors, truncated lines, escapes,
+              # unrelated paths and dot components. Never use stderr as a command input.
+              import re
+              prefix = re.escape(str(path).encode('ascii'))
+              pattern = rb"du: cannot (?:read directory|access) '" + prefix + rb"(?:/(?!\.{1,2}(?:/|'))[A-Za-z0-9_.+-]+)*': Permission denied"
+              lines = err[:-1].split(b'\n')
+              return (err.endswith(b'\n') and len(lines) == len(set(lines))
+                      and all(re.fullmatch(pattern, line) for line in lines))
+
+
+          def verify_store(path, device):
+              import stat
+              require(path.resolve(strict=True) == path)
+              for part in (*path.parents, path):
+                  meta = part.lstat()
+                  require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == 0 and not meta.st_mode & 0o022)
+              require(meta.st_dev == device)
+              mounts = Path('/proc/self/mountinfo').read_text().splitlines()
+              require(mounts)
+              for row in mounts:
+                  target = Path(row.split()[4])
+                  require(target.is_absolute() and target != path and path not in target.parents)
+              return meta.st_ino
+
+
+          observed = set()
+
+
+          def allocated(path, label, device):
+              import re
+              rc, out, err = measure(('du', '-s', '-B1', '--', str(path)))
+              row = rb'([1-9][0-9]{0,19})\t' + re.escape(os.fsencode(path)) + rb'\n'
+              partial = 0
+              if rc:
+                  if rc != 1 or label == 'job' or not denied(err, path):
+                      raise subprocess.CalledProcessError(rc, 'du')
+                  # A denied walk can emit an incomplete summary. Never charge it.
+                  if out:
+                      summary = re.fullmatch(row, out)
+                      require(summary)
+                      partial = int(summary[1])
+                  if label == 'docker' and path == Path('/var/lib/docker'):
+                      argv = ('sudo', '-n', '/usr/bin/du', '-s', '-B1', '--', '/var/lib/docker')
+                  elif label == 'containerd' and path == Path('/var/lib/containerd'):
+                      argv = ('sudo', '-n', '/usr/bin/du', '-s', '-B1', '--', '/var/lib/containerd')
+                  else:
+                      raise Gate()
+                  mark('observer_path_' + label)
+                  inode = verify_store(path, device)
+                  mark('observer_' + label)
+                  if label not in observed:
+                      observed.add(label)
+                      print('API_UI metadata_observer=' + label + ' reason=denied', flush=True)
+                  rc, out, err = measure(argv)
+                  require(rc == 0)
+                  require(verify_store(path, device) == inode)
+              match = re.fullmatch(row, out)
+              require(not err and match and int(match[1]) >= partial)
+              return int(match[1])
+
+
+          def inspect_text(*args):
+              # Clean environment inherited from env -i. Reject stderr even on exit 0.
+              import selectors
+              end = time.monotonic() + 5
+              data = bytearray()
+              with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    stdin=subprocess.DEVNULL) as proc:
+                  try:
+                      with selectors.DefaultSelector() as poll:
+                          for stream in (proc.stdout, proc.stderr):
+                              poll.register(stream, selectors.EVENT_READ)
+                          while poll.get_map():
+                              ready = poll.select(end - time.monotonic())
+                              if not ready or time.monotonic() >= end:
+                                  raise subprocess.TimeoutExpired(args, 5)
+                              for key, _ in ready:
+                                  piece = os.read(key.fd, 4096)
+                                  if not piece:
+                                      poll.unregister(key.fileobj)
+                                      continue
+                                  require(key.fileobj is proc.stdout and len(data) + len(piece) <= 65536)
+                                  data.extend(piece)
+                      require(proc.wait(timeout=end - time.monotonic()) == 0)
+                  finally:
+                      if proc.poll() is None:
+                          proc.kill()
+              require(data.endswith(b'\n'))
+              return data.decode('ascii')
+
+
+          def unique(pairs):
+              obj = dict(pairs)
+              require(len(obj) == len(pairs))
+              require(not any(k.lower() in ('error', 'errors') for k in obj))
+              return obj
+
+
+          def context_gate(raw):
+              records = json.loads(raw, object_pairs_hook=unique)
+              require(type(records) is list and len(records) == 1)
+              context = records[0]
+              require(context['Name'] == 'default')
+              require(context['Endpoints']['docker']['Host'] == 'unix:///var/run/docker.sock')
+
+
+          def builder_gate(raw):
+              # Buildx v0.39.1 commands/inspect.go, non-debug tabwriter output.
+              # The default context-derived node can name its context as its endpoint.
+              import re
+              require(re.fullmatch(r'[ -~\n]+\n', raw) and len(raw) <= 65536)
+              lines = raw[:-1].split('\n')
+              require(not any(re.search(r'\berrors?\s*:', line, re.I) for line in lines))
+              mark('builder')
+              require(re.fullmatch('Name: +default', lines.pop(0)))
+              require(re.fullmatch('Driver: +docker', lines.pop(0)))
+              if lines and lines[0].startswith('Last Activity:'):
+                  require(re.fullmatch(r'Last Activity: +[0-9:. +A-Za-z-]+', lines.pop(0)))
+              mark('builder_node')
+              require(lines[:2] == ['', 'Nodes:'])
+              lines = lines[2:]
+              require(re.fullmatch('Name: +default', lines.pop(0)))
+              require(re.fullmatch('Endpoint: +(default|unix:///var/run/docker.sock)', lines.pop(0)))
+              require(re.fullmatch('Status: +running', lines.pop(0)))
+              mark('builder_metadata')
+              for field in ('BuildKit version', 'Platforms'):
+                  if lines and lines[0].startswith(field + ':'):
+                      require(re.fullmatch(field + r': +[a-zA-Z0-9*._/,+ -]+', lines.pop(0)))
+              if lines and lines[0] == 'Labels:':
+                  lines.pop(0)
+                  labels = set()
+                  while lines and lines[0].startswith(' '):
+                      match = re.fullmatch(r' +(org\.mobyproject\.buildkit\.[\w.-]+): +[^:]+', lines.pop(0))
+                      require(match and match[1] not in labels)
+                      labels.add(match[1])
+                  require(labels)
+              index = 0
+              while lines:
+                  require(lines.pop(0) == 'GC Policy rule#%d:' % index)
+                  require(re.fullmatch(' +All: +(true|false)', lines.pop(0)))
+                  for key in ('Filters', 'Keep Duration', 'Reserved Space', 'Max Used Space', 'Min Free Space'):
+                      if lines and lines[0].lstrip().startswith(key + ':'):
+                          require(re.fullmatch(' +' + key + ': +[^:]+', lines.pop(0)))
+                  index += 1
+
+
+          def topology():
+              docker = ['docker', '--host', 'unix:///var/run/docker.sock']
+              mark('docker_info')
+              info = json.loads(command(*docker, 'info', '--format', '{{json .}}'))
+              # Only the embedded builder and classic local layer store. No remote
+              # builder, external snapshotter, volume plugin or separate content drive.
+              mark('docker_root')
+              require(info['DockerRootDir'] == '/var/lib/docker')
+              mark('driver')
+              require(info['Driver'] == 'overlay2')
+              mark('os')
+              require(info['OSType'] == 'linux')
+              mark('context_query')
+              context = inspect_text(*docker, 'context', 'inspect', 'default')
+              mark('context_socket')
+              context_gate(context)
+              mark('builder_query')
+              builder_gate(inspect_text(*docker, 'buildx', 'inspect', 'default'))
+              paths = [root, Path('/var/lib/docker'), Path('/var/lib/containerd')]
+              # Reject separate mounts under the stores, including alternate
+              # volume backends, before starting any pull, build or checkout.
+              mark('mount_table')
+              for row in Path('/proc/self/mountinfo').read_text().splitlines():
+                  mark('mount_table')
+                  target = Path(row.split()[4])
+                  mark('nested_mount')
+                  require(not any(path in target.parents for path in paths))
+              devices = {}
+              for path, label in zip(paths, roots, strict=True):
+                  mark('canonical_' + label)
+                  require(path.resolve(strict=True) == path)
+                  mark('filesystem_' + label)
+                  require(command('stat', '-f', '-c', '%T', str(path)) in ('ext2/ext3', 'xfs'))
+                  mark('device_' + label)
+                  devices.setdefault(path.stat().st_dev, []).append(path)
+              mark('device_match')
+              require(len(devices) == 1)
+              mark('capacity')
+              fs = os.statvfs(root)
+              require(fs.f_bavail * fs.f_frsize >= limit)
+              return devices
+
+
+          def charge(devices):
+              # The whole backing filesystem is an upper bound even for opaque private
+              # directories. Where it is too large, require complete allocated-block
+              # enumeration of every storage root. Charge pre-existing data too.
+              total = 0
+              for device, paths in devices.items():
+                  mark('device_recheck')
+                  require(all(p.stat().st_dev == device for p in paths))
+                  mark('usage')
+                  fs = os.statvfs(paths[0])
+                  used = (fs.f_blocks - fs.f_bfree) * fs.f_frsize
+                  require(used >= 0 and fs.f_frsize > 0)
+                  if used >= limit:
+                      used = 0
+                      for path, label in zip(paths, roots, strict=True):
+                          mark('enumerate_' + label)
+                          used += allocated(path, label, device)
+                  total += used
+              # Margin for transient CLI output and control files.
+              mark('budget')
+              require(total + 64 * 1024**2 < limit)
+              return total
+
+
+          try:
+              devices = topology()
+              high = 0
+              while True:
+                  mark('done_check')
+                  final = (control/'done').exists()
+                  if final:
+                      final_sample = 'failed'
+                  try:
+                      high = max(high, charge(devices))
+                      mark('pulse_write')
+                      (control/'pending').write_text(str(time.monotonic()))
+                      (control/'pending').replace(control/'pulse')
+                      pulse = True
+                      if final:
+                          final_sample = 'passed'
+                  except Exception as error:
+                      record(error)
+                      (control/'failed').touch()
+                      if not (control/'pulse').exists():
+                          raise
+                  if final:
+                      mark('failure_latch')
+                      require(first is None and not (control/'failed').exists())
+                      print('API_UI disk_sample_high_bytes=%d' % high, flush=True)
+                      break
+                  time.sleep(.5)
+          except BaseException as error:
+              record(error)
+              (control/'failed').touch()
+              sys.exit(1)
+          finally:
+              print('API_UI sampler_pulse=%s final_sample=%s' %
+                    ('reached' if pulse else 'not_reached', final_sample), flush=True)
+          DISKPY
+          sampler=$!
+          finish() {
+            foreground=$?
+            trap - EXIT
+            set +e
+            status=$foreground
+            if [[ $stage == git ]]; then
+              detail=''
+              IFS= read -r -N 32 detail < "$control/git-stage"
+              case "$detail" in
+                init|fetch|fetch_revision|fetch_sampler|checkout|status|clean_tree|diff|pin_0[1-9]|pin_1[0-4]) stage=$detail ;;
+                *) stage=git_unknown ;;
+              esac
+            fi
+            printf 'API_UI foreground=%s exit=%d pulse_seen=%s\n' "$stage" "$foreground" "$pulse_seen"
+            source_result=passed
+            signal_result=passed
+            scratch_result=passed
+            cd / || source_result=failed
+            rm -rf -- "$root/source" || source_result=failed
+            test ! -e "$root/source" || source_result=failed
+            if ! touch "$control/done"; then
+              signal_result=failed
+              # A missing shutdown signal would otherwise leave the sampler waiting forever.
+              kill "$sampler" 2>/dev/null
+            fi
+            wait "$sampler"
+            sampler_rc=$?
+            rm -rf -- "$root" || scratch_result=failed
+            test ! -e "$root" || scratch_result=failed
+            printf 'API_UI cleanup_source=%s done_signal=%s sampler_exit=%d cleanup_scratch=%s\n' \
+              "$source_result" "$signal_result" "$sampler_rc" "$scratch_result"
+            if [[ $foreground == 0 && $stage == complete && $sampler_rc == 0 &&
+                  $source_result == passed && $signal_result == passed && $scratch_result == passed ]]; then
+              echo 'API_UI server_synthetic_only=PASS browser_acceptance=NOT_TESTED cleanup=PASS PUBLIC_RUNTIME_VERIFIED=False'
+            else
+              echo 'API_UI FAIL CLOSED'
+              if [[ $status == 0 ]]; then status=1; fi
+            fi
+            exit "$status"
+          }
+          pulse_seen=no
+          trap finish EXIT
+          for i in {1..200}; do
+            stage=sampler_latch
+            [[ ! -e "$control/failed" ]] || exit 1
+            stage=sampler_liveness
+            kill -0 "$sampler" || exit 1
+            [[ ! -s "$control/pulse" ]] || break
+            sleep .1
+          done
+          stage=pulse_deadline
+          test -s "$control/pulse"
+          pulse_seen=yes
+          stage=source_directory
+          cd "$root/source"
+          stage=git
+          env -i HOME="$root" TMPDIR="$root" PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+            timeout 60 bash -euc '
+              printf %s init > ../control/git-stage
+              git init -q
+              printf %s fetch > ../control/git-stage
+              git -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/samuel-santos-engineer/AIQuantTradingResearch.git refs/heads/main
+              printf %s fetch_revision > ../control/git-stage
+              test "$(git rev-parse FETCH_HEAD)" = "$1"
+              printf %s fetch_sampler > ../control/git-stage
+              test ! -e ../control/failed
+              printf %s checkout > ../control/git-stage
+              git checkout -q --detach FETCH_HEAD
+              printf %s status > ../control/git-stage
+              changes=$(git status --porcelain)
+              printf %s clean_tree > ../control/git-stage
+              test -z "$changes"
+              printf %s diff > ../control/git-stage
+              git diff --exit-code --quiet "$1"
+              printf %s pin_01 > ../control/git-stage
+              test "$(git rev-parse HEAD:src)" = 7127c45839132955ca8ecfbd3dd457b6b0f1c3eb
+              printf %s pin_02 > ../control/git-stage
+              test "$(git rev-parse HEAD:python/presentation)" = b504cedc1758d5ae79236449471afd080fc37169
+              printf %s pin_03 > ../control/git-stage
+              test "$(git rev-parse HEAD:container/release_1_15)" = 1f46fe0a64820dc812590031b290e05be959de98
+              printf %s pin_04 > ../control/git-stage
+              test "$(git rev-parse HEAD:Directory.Build.props)" = 758bd24567b951b3eea2d07b0c4951d4e12eda16
+              printf %s pin_05 > ../control/git-stage
+              test "$(git rev-parse HEAD:Directory.Build.targets)" = 1efec1a19490b14059ba56f2d6bb6b63339c6b69
+              printf %s pin_06 > ../control/git-stage
+              test "$(git rev-parse HEAD:Directory.Packages.props)" = d69be5aa7d20901a523bd58502aaed0db3d32835
+              printf %s pin_07 > ../control/git-stage
+              test "$(git rev-parse HEAD:global.json)" = 7c4408ac72bfb281061aa87f04df9bdf57df55df
+              printf %s pin_08 > ../control/git-stage
+              test "$(git rev-parse HEAD:favicon.ico)" = 17861a83b7792bdf527db34c644034f46af3996f
+              printf %s pin_09 > ../control/git-stage
+              test "$(git rev-parse HEAD:tests/AIQuantTradingResearch.Infrastructure.Tests)" = 307e9042e0e1e4da0ab9a4b45484fb855a188c2c
+              printf %s pin_10 > ../control/git-stage
+              test "$(git rev-parse HEAD:eng/docker/release-1.15/Invoke-Wp07DualContainerQualification.ps1)" = f3b100332611843b5614571569cc77148b84e3e9
+              printf %s pin_11 > ../control/git-stage
+              test "$(git rev-parse HEAD:tests/runtime/release_1_15/wp07_browser_qualification.py)" = f97b704631e6f380f6d8cec41fcac06a9630158c
+              printf %s pin_12 > ../control/git-stage
+              test "$(git rev-parse HEAD:tests/runtime/release_1_15/p1_dependency_locks.json)" = 09f070cf189fd057e103b2bf56209f7b85660557
+              printf %s pin_13 > ../control/git-stage
+              test "$(git rev-parse HEAD:requirements-linux.lock)" = 3dacdd1d2cad0f932ac0de82cf085467fc749799
+              printf %s pin_14 > ../control/git-stage
+              test "$(git rev-parse HEAD:tests/runtime/release_1_15/r115_api_ui_server_qualification.py)" = 833811ac4b6863ee1242fbfded20e6810480e9b7
+            ' bash "$GITHUB_SHA" >/dev/null 2>&1
+          stage=post_git_latch
+          test ! -e "$control/failed" || exit 1
+          stage=post_git_liveness
+          kill -0 "$sampler" || exit 1
+          stage=revision
+          echo "revision=$GITHUB_SHA"
+          stage=launcher
+          env -i PATH=/usr/bin:/bin HOME="$root" TMPDIR="$root" LC_ALL=C.UTF-8 python3 -IB tests/runtime/release_1_15/r115_api_ui_server_qualification.py "$start"
+          stage=complete
