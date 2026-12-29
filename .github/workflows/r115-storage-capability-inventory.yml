@@ -162,16 +162,31 @@ jobs:
               require(controllers and len(controllers) == len(set(controllers)))
               require(all(re.fullmatch('[a-z][a-z0-9_]*', item) for item in controllers))
               result = {key: key in controllers for key in ('cpu', 'memory', 'pids', 'io', 'cpuset')}
-              # Root cgroup has no memory.max. Include every non-root ancestor.
-              for key in ('memory', 'memory.swap'):
-                  finite = []
-                  node = root
-                  for part in parts:
-                      node /= part
-                      require(node.resolve(strict=True) == node and node not in entries)
-                      value = read(node/(key + '.max'))
+              # A namespace can expose a limited cgroup as its apparent root.
+              # Only the root may omit both files. A failed read after a
+              # successful lookup is never evidence of an absent limit.
+              ceilings = {'memory': [], 'memory.swap': []}
+              node = root
+              for depth in range(len(parts) + 1):
+                  if depth:
+                      node /= parts[depth - 1]
+                      require(node not in entries and stat.S_ISDIR(node.lstat().st_mode))
+                  missing = 0
+                  for key, finite in ceilings.items():
+                      path = node/(key + '.max')
+                      require(path not in entries)
+                      try:
+                          mode = path.lstat().st_mode
+                      except FileNotFoundError:
+                          require(depth == 0)
+                          missing += 1
+                          continue
+                      require(stat.S_ISREG(mode))
+                      value = read(path)
                       if value != 'max':
                           finite.append(number(value))
+                  require(missing in (0, 2))
+              for key, finite in ceilings.items():
                   result[key + '_limited'] = bool(finite)
                   if finite:
                       result[key + '_max_bytes'] = min(finite)
