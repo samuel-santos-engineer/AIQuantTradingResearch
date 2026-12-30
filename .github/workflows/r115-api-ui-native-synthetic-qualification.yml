@@ -418,7 +418,45 @@ jobs:
           def signature():
               return sorted((row[:6],row[6:row.index('-')]) for row in table())
 
+          tearing_down = invalid = False
+          receiver = None
+
+          def evidence(data):
+              global tearing_down,witnessed
+              if data == b'teardown':
+                  require(not tearing_down)
+                  tearing_down = True
+              else:
+                  require(data == b'unmounted' and tearing_down and not witnessed)
+                  witnessed = True
+
+          def shutdown_drain():
+              # No launch or completion callbacks after the watchdog stops.
+              global invalid
+              for _ in range(128):
+                  if clock() >= hard:
+                      break
+                  try:
+                      data = receiver.recv(64)
+                  except OSError:
+                      break
+                  if not data:
+                      return
+                  try:
+                      evidence(data)
+                  except ValueError:
+                      invalid = True
+              invalid = True
+
           def drain():
+              global invalid
+              try:
+                  active_drain()
+              except BaseException:
+                  invalid = True
+                  raise
+
+          def active_drain():
               global stage,work,witnessed,end,complete
               while True:
                   try:
@@ -427,6 +465,12 @@ jobs:
                       return
                   if not data:
                       return
+                  if data in (b'teardown',b'unmounted'):
+                      evidence(data)
+                      if data == b'teardown' and not stage.endswith('_exit'):
+                          stage = 'teardown'
+                      continue
+                  require(not tearing_down)
                   label = data.decode()
                   if label.startswith('disk:'):
                       stats = list(map(int,label.split(':')[1:]))
@@ -434,11 +478,6 @@ jobs:
                       for count,cap in zip(stats[:3],(4096,64,1024),strict=True):
                           require(0 < count <= cap*unit)
                       disk[:] = stats
-                  elif label == 'unmounted':
-                      witnessed = True
-                  elif label == 'teardown':
-                      if not stage.endswith('_exit'):
-                          stage = label
                   elif label == 'runtime':
                       work = label
                       grant()
@@ -467,26 +506,45 @@ jobs:
               return False
 
           def cleanup():
-              global clean
+              global clean,child
+              removed = True
               if child:
                   barrier[0] = 1
-                  os.kill(child,signal.SIGTERM)
-                  while clock() < hard-3 and not collect():
-                      time.sleep(.1)
-                  if child:
-                      put(base,'cgroup.kill',1)
-                      return
+                  try:
+                      os.kill(child,signal.SIGTERM)
+                      forced = False
+                      while clock() < hard-1:
+                          if os.waitpid(child,os.WNOHANG)[0]:
+                              child = None
+                              break
+                          if not forced and clock() >= hard-3:
+                              forced = True
+                              put(base,'cgroup.kill',1)
+                          time.sleep(.1)
+                  except OSError:
+                      removed = False
+              if receiver is not None:
+                  try:
+                      shutdown_drain()
+                  except BaseException:
+                      removed = False
               counters = False
-              if len(owned) == 6:
+              if len(owned) == 6 and clock() < hard:
                   try:
                       sample()
                       counters = True
                   except BaseException:
                       pass
               for folder in reversed(owned):
-                  require(clock() < hard and values(folder/'cgroup.events')['populated'] == '0')
-                  folder.rmdir()
-              clean = counters and witnessed and not base.exists() and signature() == original and not cancel and clock() < hard
+                  if clock() >= hard:
+                      return
+                  try:
+                      require(values(folder/'cgroup.events')['populated'] == '0' and clock() < hard)
+                      folder.rmdir()
+                  except Exception:
+                      removed = False
+              clean = (child is None and removed and counters and not invalid and tearing_down and witnessed
+                       and not base.exists() and signature() == original and not cancel and clock() < hard)
 
           complete = False
           try:
