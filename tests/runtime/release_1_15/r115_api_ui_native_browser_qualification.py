@@ -657,7 +657,43 @@ class Browser:
     def __init__(self, url):
         self.ws = connect(url, origin="http://localhost", max_size=32_000_000)
         self.sequence = 0
-        self.urls = []
+        self.network_valid = True
+        self.ui_request = self.stream_socket = False
+
+    @staticmethod
+    def unique(fields):
+        obj = dict(fields)
+        assert len(obj) == len(fields)
+        return obj
+
+    def observe(self, message):
+        event = message.get('method')
+        if event not in ('Network.requestWillBeSent', 'Network.webSocketCreated'):
+            return
+        assert 'id' not in message and 'sessionId' not in message
+        params = message['params']
+        assert type(params) is dict
+        ident = params['requestId']
+        assert type(ident) is str and ident and ident.isprintable() and not ident.isspace()
+        if event == 'Network.webSocketCreated':
+            assert 'request' not in params and params['url'] == 'ws://wp07-ui:8501/_stcore/stream'
+            self.stream_socket = True
+            return
+        assert 'url' not in params and type(params['request']) is dict
+        assert re.fullmatch('[A-Z]+', params['request']['method'])
+        url = params['request']['url']
+        assert type(url) is str and url and url.isprintable() and not url.isspace()
+        # Internal sandbox/inline resources are not positive UI evidence.
+        if url.startswith(('chrome://', 'chrome-untrusted://', 'data:', 'blob:http://wp07-ui:8501/')) or url == 'about:blank':
+            return
+        assert url.startswith('http://wp07-ui:8501/') and not any(c.isspace() for c in url)
+        if url == 'http://wp07-ui:8501/' and params['request']['method'] == 'GET':
+            self.ui_request = True
+
+    def finish_network(self):
+        # Process queued events through a fresh response on this target's own CDP connection.
+        assert self.js('location.origin') == 'http://wp07-ui:8501'
+        assert self.network_valid and self.ui_request and self.stream_socket
 
     def call(self, method, **params):
         self.sequence += 1
@@ -665,12 +701,21 @@ class Browser:
         self.ws.send(json.dumps(dict(id=ticket, method=method, params=params)))
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            message = json.loads(self.ws.recv(timeout=max(.1, deadline - time.monotonic())))
-            if message.get('method') == 'Network.requestWillBeSent':
-                self.urls.append(message['params']['request']['url'])
+            raw = self.ws.recv(timeout=max(.1, deadline - time.monotonic()))
+            try:
+                message = json.loads(raw, object_pairs_hook=self.unique)
+                assert type(message) is dict
+                if 'method' in message:
+                    assert type(message['method']) is str and message['method'] and 'id' not in message
+                    self.observe(message)
+                    continue
+                assert type(message.get('id')) is int
+            except (ValueError, TypeError, KeyError, AssertionError):
+                self.network_valid = False
+                raise AssertionError('Invalid CDP evidence') from None
             if message.get("id") == ticket:
                 if "error" in message:
-                    raise AssertionError(message["error"])
+                    raise AssertionError("CDP command failed")
                 return message.get("result", {})
         raise TimeoutError("CDP command deadline: " + method)
 
@@ -739,10 +784,9 @@ def chart_digest(graph):
     return hashlib.sha256(json.dumps([graph['identity'], rows], sort_keys=True).encode()).hexdigest()
 
 
-def paired_matrix(browser, opener, port_number, url, lifecycle, result):
+def paired_matrix(browser, opener, port_number, url, lifecycle, result, final_observations):
     from datetime import datetime, timedelta
     from decimal import Decimal
-    from urllib.parse import urlsplit
 
     def preset(page, count):
         def matches():
@@ -769,12 +813,6 @@ def paired_matrix(browser, opener, port_number, url, lifecycle, result):
 
     def text():
         return browser.js('document.body.innerText')
-
-    def check_urls(page):
-        for item in page.urls:
-            parsed = urlsplit(item)
-            if parsed.scheme in ('http', 'https', 'ws', 'wss'):
-                assert parsed.hostname == 'wp07-ui' and parsed.port == 8501
 
     control = Browser(json.load(opener.open(
         f'http://127.0.0.1:{port_number}/json/version', timeout=2))['webSocketDebuggerUrl'])
@@ -843,8 +881,9 @@ def paired_matrix(browser, opener, port_number, url, lifecycle, result):
         browser.js(toggle + '.click()')
         assert browser.graph()['identity'] == expired['identity']
         result['cases']['real_timer'] = 'PASS'
-        check_urls(browser)
-        check_urls(second)
+        final_observations()
+        browser.finish_network()
+        second.finish_network()
     finally:
         second.ws.close()
         control.call('Target.disposeBrowserContext', browserContextId=context)
@@ -986,18 +1025,22 @@ def render():
         result['cases']['restart_reconnect'] = 'PASS'
 
         result['charts'] = dict(btc=chart_digest(graph), eth=chart_digest(eth))
-        paired_matrix(browser, opener, chrome_port, url, lifecycle, result)
-        text = browser.js('document.body.innerText')
-        assert 'Transformed educational values' in text
-        visible = text + json.dumps(browser.graph())
-        assert not any(hashlib.sha256(token.encode()).hexdigest() == key_hash
-                       for token in re.findall(r'(?=([A-Za-z0-9+/]{43}=))', visible))
-        result['cases']['no_CDN_or_browser_upstream'] = 'PASS'  # both URL lists checked by paired_matrix
+
+        def final_observations():
+            text = browser.js('document.body.innerText')
+            assert 'Transformed educational values' in text
+            visible = text + json.dumps(browser.graph())
+            assert not any(hashlib.sha256(token.encode()).hexdigest() == key_hash
+                           for token in re.findall(r'(?=([A-Za-z0-9+/]{43}=))', visible))
+            assert browser.graph_js('g.dataset.plotlyVersion')
+            browser.graph_js("(()=>{g.scrollIntoView({behavior:'instant',block:'center'});return true})()")
+            png = base64.b64decode(browser.call('Page.captureScreenshot', format='png')['data'],validate=True)
+            assert png.startswith(b'\x89PNG\r\n\x1a\n')
+
+        paired_matrix(browser, opener, chrome_port, url, lifecycle, result, final_observations)
+        assert browser.network_valid
+        result['cases']['no_CDN_or_browser_upstream'] = 'PASS'
         assert sequence == len(ACTIONS) and result['cases'] == dict.fromkeys(CASES,'PASS')
-        assert browser.graph_js('g.dataset.plotlyVersion')
-        browser.graph_js("(()=>{g.scrollIntoView({behavior:'instant',block:'center'});return true})()")
-        png = base64.b64decode(browser.call('Page.captureScreenshot', format='png')['data'],validate=True)
-        assert png.startswith(b'\x89PNG\r\n\x1a\n')
         assert process.poll() is None
     finally:
         if browser:
@@ -1008,6 +1051,7 @@ def render():
             browser.ws.close()
         if process:
             assert process.wait(10) == 0
+    assert browser.network_valid
     channel.sendall(MODE.encode())
     for name in ('btc','eth','revised','expired'):
         channel.sendall(result['charts'][name].encode())
