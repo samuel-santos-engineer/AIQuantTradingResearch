@@ -14,9 +14,22 @@ jobs:
       # Separate operator admission for exact reviewed integration and free entitlement.
       # No script or checkout is evaluated as root. Only the integrated SHA and a platform boolean are consumed.
       - name: Native synthetic endpoint and two-session protocol
+        env:
+          NATIVE_SHA: ${{ github.sha }}
+          NATIVE_PLATFORM: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64' && 'true' || 'false' }}
         run: unused
         shell: |-
-          /usr/bin/env -i PATH=/usr/bin LC_ALL=C /usr/bin/prlimit --core=1:1 -- /usr/bin/sudo -n -- /usr/bin/python3 -IBS -c "
+          /usr/bin/python3 -IBS -c "
+          import os, sys
+          sha = os.environ['NATIVE_SHA']
+          platform = os.environ['NATIVE_PLATFORM']
+          if len(sys.argv) != 3 or platform != 'true' or len(sha) != 40 or any(c not in '0123456789abcdef' for c in sha):
+              sys.exit(1)
+          # argv[1] is the literal supervisor. Never open or forward the runner script.
+          os.execve('/usr/bin/prlimit', ['/usr/bin/prlimit', '--core=1:1', '--', '/usr/bin/sudo',
+                    '-n', '--', '/usr/bin/python3', '-IBS', '-c', sys.argv[1], sha, platform],
+                    dict(PATH='/usr/bin', LC_ALL='C'))
+          " "
           import ctypes, fcntl, hashlib, os, resource, signal, socket, struct, sys, time
           from pathlib import Path
 
@@ -602,4 +615,4 @@ jobs:
                 ('PASS' if passed else 'FAIL',work,stage,reason,'verified' if clean and not cancel else 'UNKNOWN',
                  samples,peak,int((clock()-start)*1000)),flush=True)
           os._exit(0 if passed else 1)
-          " "${{ github.sha }}" "${{ runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64' }}" "{0}"
+          " "{0}"
