@@ -31,6 +31,10 @@ jobs:
           tasks = (32, 256, 128, 128, 256)
           owned = []
           stores = []
+          import mmap
+          # Fork-shared cancellation byte and one immutable watchdog deadline.
+          barrier = mmap.mmap(-1,9)
+          armed = False
           cancel = False
           stage = 'platform'
           work = 'admission'
@@ -55,6 +59,7 @@ jobs:
 
           def stop(*args):
               global cancel
+              barrier[0] = 1
               cancel = True
 
           def worker():
@@ -222,12 +227,47 @@ jobs:
           exec(compile(body,path,'exec'))
           '''
 
+          def active():
+              require(armed and not cancel and not barrier[0] and clock() < end)
+
+          def grant():
+              global armed,end
+              require(not armed and not cancel and not barrier[0] and clock() < start+1200)
+              sample()
+              now = clock()
+              require(not cancel and not barrier[0] and now < start+1200)
+              end = min(start+1680,now+480)
+              barrier[1:] = struct.pack('!d',end)
+              armed = True
+              active()
+              require(clock() < start+1200 and not barrier[0])
+              receiver.sendall(b'launch:'+barrier[1:])
+              # Exactly one packet followed by EOF. Forward telemetry remains open.
+              receiver.shutdown(socket.SHUT_WR)
+
+          def await_grant():
+              global armed,end
+              require(not armed and not cancel and not barrier[0])
+              requested = clock()
+              require(requested < start+1200)
+              notify('runtime')
+              packet = sender.recv(64)
+              require(packet == b'launch:'+barrier[1:] and sender.recv(64) == b'')
+              deadline, = struct.unpack('!d',barrier[1:])
+              now = clock()
+              require(requested <= now < start+1200 and now < deadline <= min(start+1680,now+480))
+              end = deadline
+              armed = True
+              active()
+
           def launch(role, output, channels=()):
+              build = role in ('acquire','prepare')
+              if not build:
+                  active()
               pid = os.fork()
               if pid:
                   return pid
               try:
-                  build = role in ('acquire','prepare')
                   enter('build' if build else role)
                   home = '/prep' if build else '/'+role
                   uid = 1654 if build or role == 'api' else 12002 if role == 'ui' else 12003
@@ -251,6 +291,8 @@ jobs:
                   for n,fd in enumerate(dup,3):
                       os.dup2(fd,n)
                   os.closerange(3+len(dup),1048576)
+                  if not build:
+                      active()
                   os.execve(binary,[binary,'-IB','-c',loader,role,pin,sha],env)
               except BaseException:
                   os._exit(126)
@@ -329,12 +371,13 @@ jobs:
               require(os.statvfs(jail/'build').f_flag & os.ST_RDONLY)
               require((jail/'state').stat().st_mode & 0o777 == 0o700)
               storage()
-              notify('runtime')
+              await_grant()
               a,b = socket.socketpair(type=socket.SOCK_SEQPACKET)
               c,d = socket.socketpair(type=socket.SOCK_SEQPACKET)
               batch(['api','ui','verify'],phases[11:],[(a,),(c,),(b,d)])
               storage()
               notify('disk:%d:%d:%d:%d' % tuple(disk))
+              active()
               notify('matrix_complete')
 
           def notify(token):
@@ -397,11 +440,11 @@ jobs:
                       if not stage.endswith('_exit'):
                           stage = label
                   elif label == 'runtime':
-                      require(clock() < end)
                       work = label
-                      end = min(start+1680,clock()+480)
+                      grant()
                   elif label == 'matrix_complete':
-                      require(clock() < end)
+                      active()
+                      require(not complete)
                       complete = True
                       stage = label
                   else:
@@ -426,6 +469,7 @@ jobs:
           def cleanup():
               global clean
               if child:
+                  barrier[0] = 1
                   os.kill(child,signal.SIGTERM)
                   while clock() < hard-3 and not collect():
                       time.sleep(.1)
@@ -493,7 +537,7 @@ jobs:
               cleanup()
           except BaseException:
               clean = False
-          passed = ok and clean and not cancel and reason == 'complete' and samples > 1 and disk[3] > 1
+          passed = ok and clean and armed and not barrier[0] and not cancel and reason == 'complete' and samples > 1 and disk[3] > 1
           print('sampled_build_state_other_bytes=%d,%d,%d storage_samples=%d' % tuple(disk),flush=True)
           print('api_ui_verifier_memory_peak_bytes=%d,%d,%d' % tuple(peaks[3:6]),flush=True)
           print('native=%s phase=%s observation=%s reason=%s cleanup=%s samples=%d parent_peak_bytes=%d elapsed_ms=%d platform=NOT_VERIFIED PUBLIC_RUNTIME_VERIFIED=False' %
