@@ -19,6 +19,7 @@ jobs:
         shell: |-
           /usr/bin/env -i PATH=/usr/sbin:/usr/bin LC_ALL=C /usr/bin/prlimit --core=1:1 -- /usr/bin/sudo -n -- /usr/bin/python3 -I -B -S -c "
           import ctypes as C
+          import json, socket
           import errno, fcntl, hashlib, mmap, os, resource, signal, stat, struct, sys, time
           from pathlib import Path
 
@@ -38,8 +39,10 @@ jobs:
           primary = cleaned = cancelled = stale = False
           last = now()
           deadline = last
-          back = parent = device = inner = original = -1
-          configured = attached = mounted = merged = created = False
+          back = parent = device = original = namespace = -1
+          watching = draining = stuck = creating = attempted = attached = False
+          ext_attempt = ov_attempt = False
+          outer_id = overlay_id = None
           peak = free = inodes = held = 0
           ticks = 0
 
@@ -232,6 +235,7 @@ jobs:
               buf = mmap.mmap(-1,step,flags=mmap.MAP_PRIVATE)
               buf[:] = bytes(step)
               old = mapping(back,start)
+              require(stamp(old) == baseline)
               for pos in range(start,end,step):
                   # Direct syscall only. No libc emulation of unsupported fallocate.
                   check(lib.fallocate(back,0,C.c_longlong(pos),C.c_longlong(step)))
@@ -240,6 +244,7 @@ jobs:
                   require(os.pwrite(back,buf,pos) == step)
                   old = mapping(back,pos+step)
                   require(old == new)
+              return stamp(old)
 
           def node(fd):
               st = os.fstat(fd)
@@ -292,37 +297,8 @@ jobs:
               finally:
                   os.close(fresh)
 
-          def sample():
-              global peak, last, ticks
-              t = now()
-              if back >= 0:
-                  st = same()
-                  peak = max(peak,st.st_blocks*512)
-                  require(st.st_size <= size and peak <= size+outside)
-              if attached:
-                  bound(device)
-              if inner >= 0:
-                  require(os.fstat(inner).st_dev == os.makedev(7,number))
-                  require(os.fstatvfs(inner).f_frsize == 4096)
-              routes()
-              require(now()-last <= 2)
-              last = t
-              ticks += 1
-
-          def teardown_sample():
-              global stale
-              try:
-                  sample()
-              except BaseException:
-                  stale = True
-
           def live(t, until, stop):
               return t < until and not stop
-
-          def gate():
-              if now()-last >= 0.45:
-                  sample()
-              require(live(now(),deadline,cancelled))
 
           def close_except(keep):
               for n in os.listdir('/proc/self/fd'):
@@ -333,46 +309,138 @@ jobs:
                       except OSError as e:
                           require(e.errno == errno.EBADF)
 
-          def child(fn, keep=(), cleanup=False):
-              # One process at a time. No grandchild launcher, PID reuse or shell.
-              until = min(deadline,now()+29)
-              if not cleanup:
-                  gate()
-              require(now() < until)
-              pid = os.fork()
-              if pid == 0:
-                  try:
-                      signal.signal(signal.SIGTERM,signal.SIG_DFL)
-                      signal.signal(signal.SIGINT,signal.SIG_DFL)
-                      signal.signal(signal.SIGALRM,signal.SIG_DFL)
-                      signal.setitimer(signal.ITIMER_REAL,max(0.01,until-now()))
-                      check(lib.prctl(1,signal.SIGKILL,0,0,0))
-                      require(os.getppid() == supervisor)
-                      protect()
-                      check(lib.prctl(38,1,0,0,0))
-                      close_except(keep)
-                      fn()
-                      os._exit(0)
-                  except BaseException:
-                      os._exit(1)
+          # The coordinator never enters the private namespace or performs storage I/O.
+          # One fixed helper at a time plus an independently timed read-only sample.
+          def gate():
+              require(live(now(),deadline,cancelled and not draining))
+
+          def terminate(pid):
+              global stuck
+              try:
+                  os.kill(pid,signal.SIGKILL)
+              except ProcessLookupError:
+                  pass
+              limit = min(now()+0.5,finish)
+              while now() < limit:
+                  if os.waitpid(pid,os.WNOHANG)[0] == pid:
+                      return
+                  time.sleep(0.01)
+              # Never race an unreaped helper, even on the error path.
+              stuck = True
+
+          def wait_child(pid, until, monitor):
               reaped = False
               try:
                   while True:
+                      require(live(now(),until,cancelled and not draining))
                       got,status = os.waitpid(pid,os.WNOHANG)
                       if got == pid:
                           reaped = True
-                          require(status == 0 and now() < until)
-                          break
-                      require(now() < until)
-                      if not cleanup:
-                          gate()
-                      elif now()-last >= 0.45:
-                          teardown_sample()
-                      time.sleep(0.02)
+                          require(status == 0 and live(now(),until,cancelled and not draining))
+                          return
+                      if monitor and now()-last >= 0.45:
+                          pulse(until)
+                      time.sleep(0.01)
               finally:
                   if not reaped:
-                      os.kill(pid,signal.SIGKILL)
-                      require(os.waitpid(pid,0)[0] == pid)
+                      terminate(pid)
+
+          def run(fn, *, private=False, keep=(), receive=0, relinquish=(), monitor=True,
+                  limit=None, no_reply=False):
+              gate()
+              require(not stuck)
+              until = min(deadline,now()+29,deadline if limit is None else limit)
+              require(now() < until)
+              rx,tx = socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
+              with rx,tx:
+                  rx.setblocking(False)
+                  pid = os.fork()
+                  if pid == 0:
+                      try:
+                          rx.close()
+                          for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGALRM):
+                              signal.signal(sig,signal.SIG_DFL)
+                          signal.setitimer(signal.ITIMER_REAL,max(0.01,until-now()))
+                          check(lib.prctl(1,signal.SIGKILL,0,0,0))
+                          require(os.getppid() == supervisor)
+                          protect()
+                          check(lib.prctl(38,1,0,0,0))
+                          if private:
+                              check(lib.setns(namespace,0x20000))
+                              require(os.stat('/proc/self/ns/mnt').st_ino == os.fstat(namespace).st_ino)
+                          if relinquish:
+                              require(tx.recv(1) == b'R')
+                          if no_reply:
+                              tx.close()
+                          close_except(keep if no_reply else keep+(tx.fileno(),))
+                          require(now() < until)
+                          result = fn()
+                          if not no_reply:
+                              value, fds = result if receive else (result,[])
+                              data = json.dumps(value).encode()
+                              require(len(fds) == receive and len(data) < 1024)
+                              require(socket.send_fds(tx,[data],fds) == len(data))
+                          os._exit(0)
+                      except BaseException:
+                          os._exit(1)
+                  tx.close()
+                  try:
+                      # Hand off last-close work before permitting the child to detach.
+                      for fd in relinquish:
+                          os.close(fd)
+                      if relinquish:
+                          require(rx.send(b'R') == 1)
+                  except BaseException:
+                      terminate(pid)
+                      raise
+                  wait_child(pid,until,monitor and watching)
+                  if no_reply:
+                      return
+                  data,fds,flags,_ = socket.recv_fds(rx,1024,receive)
+                  require(not flags and len(fds) == receive and 0 < len(data) < 1024)
+                  value = json.loads(data)
+                  return (value,fds) if receive else value
+
+          def observe():
+              routes()
+              charged = 0
+              if back >= 0:
+                  st = same()
+                  charged = st.st_blocks*512
+                  require(st.st_size <= size and charged <= size+outside)
+              if attached:
+                  bound(device)
+              if outer_id and not draining:
+                  fd = os.open(root,directory)
+                  require(mount_row(fd,'ext4')[0] == outer_id)
+                  require(os.fstat(fd).st_dev == os.makedev(7,number))
+                  require(os.fstatvfs(fd).f_frsize == 4096)
+                  os.close(fd)
+              return charged
+
+          def pulse(until):
+              global peak,last,ticks,stale
+              try:
+                  t = now()
+                  require(t-last <= 2)
+                  value = run(observe,private=True,keep=handles(),monitor=False,
+                              limit=min(until,last+2))
+                  require(now()-last <= 2 and type(value) is int and 0 <= value <= size+outside)
+                  peak = max(peak,value)
+                  last = t
+                  ticks += 1
+              except BaseException:
+                  stale = True
+                  if not draining or stuck:
+                      raise
+
+          def handles():
+              return tuple(fd for fd in (parent,back,device) if fd >= 0)
+
+          def work(fn):
+              if watching and now()-last >= 0.45:
+                  pulse(deadline)
+              return run(fn,private=True,keep=handles())
 
           def confine(target):
               # Landlock ABI >= 3. All filesystem write rights denied except writes
@@ -464,189 +532,309 @@ jobs:
               os.unlink('large')
               require(counters(counter) == base)
 
-          def view():
-              return sorted((row[2],row[3],row[4],row[row.index('-')+1]) for row in mounts())
+          def stamp(value):
+              return digest(repr(value).encode())
 
-          def witness():
-              require(view() == initial)
-              require(not os.path.ismount(root) and not os.listdir(root))
+          def snapshot(rows, structural=False):
+              require(rows and len(set(r[0] for r in rows)) == len(rows))
+              for row in rows:
+                  require(row[0].isdecimal() and row[1].isdecimal() and row.index('-') >= 6)
+                  require(len(row) == row.index('-')+4)
+              # Only the clone comparison drops mount IDs and propagation. The original
+              # comparison includes IDs, parent IDs, optional fields and mount options.
+              return stamp(sorted((r[2:6]+r[-3:] if structural else r) for r in rows))
 
-          def unmount(target):
-              check(lib.umount2(target.encode(),0))
-
-          def outside_witness():
-              check(lib.setns(original,0x20000))
-              witness()
-
-          def setup():
-              global original, initial, parent, number, path, device, back, created, phase
-              global configured, attached, baseline, mounted, inner, free, inodes, merged, held
-              global outer_id, overlay_id
-              build()
-              sample()
-              require(outside < 384*MiB and size+outside < 8128*MiB)
-              original = os.open('/proc/self/ns/mnt',os.O_RDONLY)
-              initial = view()
-              witness()
+          def empty_target():
               require(os.path.realpath(root) == root and os.stat(root).st_uid == 0)
               require(not os.stat(root).st_mode & 0o022)
-              gate()
-              phase = 'namespace'
+              require(not os.path.ismount(root) and not os.listdir(root))
+
+          def admission():
+              build()
+              routes()
+              require(outside < 384*MiB and size+outside < 8128*MiB)
+              empty_target()
+              rows = mounts()
+              return [snapshot(rows),snapshot(rows,True),os.stat('/proc/self/ns/mnt').st_ino]
+
+          def witness():
+              require(os.stat('/proc/self/ns/mnt').st_ino == original)
+              require(snapshot(mounts()) == initial)
+              empty_target()
+              return True
+
+          def clone():
+              witness()
               check(lib.unshare(0x20000))
               check(lib.mount(None,b'/',None,0x40000|0x4000,None))
-              require(os.stat('/proc/self/ns/mnt').st_ino != os.fstat(original).st_ino)
-              require(all(r.index('-') == 6 for r in mounts()))
-              witness()
-              child(outside_witness,(original,))
-              parent = os.open('/root',directory)
-              st = os.fstat(parent)
+              fd = os.open('/proc/self/ns/mnt',os.O_RDONLY)
+              require(os.fstat(fd).st_ino != original)
+              rows = mounts()
+              require(all(r.index('-') == 6 for r in rows))
+              require(snapshot(rows,True) == structure)
+              empty_target()
+              return [snapshot(rows),str(mount_id(os.open('/',directory)))],[fd]
+
+          def open_parent():
+              global number,path
+              fd = os.open('/root',directory)
+              st = os.fstat(fd)
               require(st.st_uid == 0 and st.st_mode & 0o077 == 0)
-              require(not os.listxattr(parent))
-              mount_row(parent,'ext4')
-              geometry(os.fstatvfs(parent),flags(parent))
+              require(not os.listxattr(fd) and name not in os.listdir(fd))
+              mount_row(fd,'ext4')
+              geometry(os.fstatvfs(fd),flags(fd))
               number = vacant()
               path = '/dev/loop%d'%number
-              device = os.open(path,os.O_RDWR|os.O_NOFOLLOW)
-              fcntl.flock(device,fcntl.LOCK_EX|fcntl.LOCK_NB)
-              unbound(device)
-              gate()
-              phase = 'reservation'
-              back = os.open(name,os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_RDWR|os.O_DIRECT,
-                             0o600,dir_fd=parent)
-              created = True
+              loop = os.open(path,os.O_RDWR|os.O_NOFOLLOW)
+              fcntl.flock(loop,fcntl.LOCK_EX|fcntl.LOCK_NB)
+              unbound(loop)
+              return number,[fd,loop]
+
+          def create():
+              fd = os.open(name,os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_RDWR|os.O_DIRECT,
+                           0o600,dir_fd=parent)
+              return True,[fd]
+
+          def fresh():
               fcntl.flock(back,fcntl.LOCK_EX|fcntl.LOCK_NB)
               require(same().st_blocks == 0 and mount_id(back) == mount_id(parent))
               require(flags(back) == 0x80000 and not os.listxattr(back))
-              previous = []
-              for start in range(0,size,128*MiB):
-                  end = start+128*MiB
-                  child(lambda: reserve(start,end),(back,))
-                  current = mapping(back,end)
-                  require(prefix(current,start) == previous)
-                  previous = current
-                  gate()
-              baseline = previous
+
+          def settled():
+              require(stamp(mapping(back,size)) == baseline)
+
+          def associate():
               fcntl.fcntl(back,fcntl.F_SETFL,fcntl.fcntl(back,fcntl.F_GETFL) & ~os.O_DIRECT)
-              phase = 'association'
               unbound(device)
-              require(mapping(back,size) == baseline)
-              gate()
+              settled()
               config = bytearray(304)
               struct.pack_into('=II',config,0,back,4096)
               struct.pack_into('=Q',config,40,size)
               fcntl.ioctl(device,0x4c0a,config)
-              configured = True
               bound(device)
-              attached = True
-              phase = 'formatter'
-              child(format_device)
+
+          def formatted():
               bound(device)
-              require(mapping(back,size) == baseline)
-              gate()
-              phase = 'filesystem'
+              settled()
+
+          options = 'lowerdir=/media/lower,upperdir=/media/upper,workdir=/media/work'
+
+          def owned(rows):
+              # A sole writer, a private namespace and an exact baseline plus at most
+              # these two additions. Never traverse the destination to discover ownership.
+              ext = [r for r in rows if r[4] == root]
+              ov = [r for r in rows if r[4] == root+'/merged']
+              require(len(ext) <= 1 and len(ov) <= len(ext))
+              require(snapshot([r for r in rows if r not in ext+ov]) == private_base)
+              snapshot(rows)
+              for r in ext+ov:
+                  require(r.index('-') == 6 and r[3] == '/')
+                  require(set(('rw','nosuid','nodev','noexec')) <= set(r[5].split(',')))
+              if ext:
+                  r = ext[0]
+                  require(ext_attempt and r[1] == root_id and r[2] == '7:%d'%number and r[-3:-1] == ['ext4',path])
+                  require('discard' not in r[-1].split(','))
+                  require(not outer_id or outer_id == r[0])
+              if ov:
+                  r = ov[0]
+                  require(ov_attempt and r[1] == ext[0][0] and r[-3:-1] == ['overlay','overlay'])
+                  require(set(options.split(',')) <= set(r[-1].split(',')))
+                  require(not overlay_id or overlay_id == r[0])
+              return [r[0] for r in ext+ov]
+
+          def inspect_mounts(expected):
+              bound(device)
+              require(owned(mounts()) == expected)
+
+          def mount_ext():
+              inspect_mounts([])
+              empty_target()
               check(lib.mount(path.encode(),root.encode(),b'ext4',14,b'nodiscard'))
-              mounted = True
-              inner = os.open(root,directory)
-              row = mount_row(inner,'ext4')
-              outer_id = row[0]
-              require(row[4] == root and row[2] == '7:%d'%number)
-              require('discard' not in row[-1].split(','))
-              require(os.fstat(inner).st_dev == os.makedev(7,number))
-              v = os.fstatvfs(inner)
+              ids = owned(mounts())
+              require(len(ids) == 1)
+              return ids[0]
+
+          def prepare_inner():
+              inspect_mounts([outer_id])
+              fd = os.open(root,directory)
+              require(mount_row(fd,'ext4')[0] == outer_id)
+              require(os.fstat(fd).st_dev == os.makedev(7,number))
+              v = os.fstatvfs(fd)
               require(v.f_frsize == 4096 and 16*MiB < v.f_bavail*4096 <= v.f_blocks*4096 <= size)
               require(v.f_favail >= 16)
-              free,inodes = counters(inner)
+              values = counters(fd)
               for d in ('lower','upper','work','merged'):
-                  os.mkdir(d,0o700,dir_fd=inner)
+                  os.mkdir(d,0o700,dir_fd=fd)
               for d in ('lower','upper'):
-                  os.chown(d,65534,65534,dir_fd=inner)
-              child(seed)
+                  os.chown(d,65534,65534,dir_fd=fd)
+              return values
+
+          def mount_overlay():
+              inspect_mounts([outer_id])
               require(read(root+'/lower/seed') == b'lower')
-              gate()
-              phase = 'overlay'
-              options = b'lowerdir=/media/lower,upperdir=/media/upper,workdir=/media/work'
-              check(lib.mount(b'overlay',b'/media/merged',b'overlay',14,options))
-              merged = True
+              require(not os.listdir(root+'/merged'))
+              check(lib.mount(b'overlay',b'/media/merged',b'overlay',14,options.encode()))
+              ids = owned(mounts())
+              require(len(ids) == 2)
+              return ids[1]
+
+          def synthetic():
               fd = os.open(root+'/merged',directory)
-              try:
-                  row = mount_row(fd,'overlay')
-                  overlay_id = row[0]
-                  require(row[4] == root+'/merged' and overlay_id != outer_id)
-              finally:
-                  os.close(fd)
-              child(outside_witness,(original,))
-              phase = 'synthetic'
+              require(mount_row(fd,'overlay')[0] == overlay_id)
+              os.close(fd)
               counter = os.open(root+'/lower/seed',os.O_RDONLY|os.O_NOFOLLOW)
-              try:
-                  require(stat.S_ISREG(os.fstat(counter).st_mode))
-                  child(lambda: actor(counter),(counter,))
-              finally:
-                  os.close(counter)
+              require(stat.S_ISREG(os.fstat(counter).st_mode))
+              actor(counter)
+
+          def result():
+              inspect_mounts([outer_id,overlay_id])
               require(read(root+'/lower/seed') == b'lower' and read(root+'/upper/seed') == b'upper')
-              held = 16*MiB
-              counters(inner)
-              sample()
-              require(mapping(back,size) == baseline)
-              gate()
+              counters(os.open(root,directory))
+              settled()
+
+          def unwind():
+              bound(device)
+              ids = owned(mounts())
+              require(not outer_id or ids)
+              require(not overlay_id or len(ids) == 2)
+              if len(ids) == 2:
+                  inspect_mounts(ids)
+                  check(lib.umount2(b'/media/merged',0))
+                  ids.pop()
+                  inspect_mounts(ids)
+              if ids:
+                  # Reconcile even if the original open/ID capture never completed.
+                  # Normal umount flushes the filesystem even when reopening fails.
+                  try:
+                      fd = os.open(root,directory)
+                  except OSError:
+                      fd = -1
+                  if fd >= 0:
+                      require(mount_id(fd) == ids[0])
+                      counters(fd)
+                      os.close(fd)
+                  inspect_mounts(ids)
+                  check(lib.umount2(root.encode(),0))
+              inspect_mounts([])
+
+          def private_witness():
+              require(snapshot(mounts()) == private_base)
+              empty_target()
+              return True
+
+          def release_loop():
+              try:
+                  unbound(device)
+              except (ValueError,OSError):
+                  require(attempted)
+                  bound(device)
+                  detach()
+              else:
+                  require(not attached)
+                  os.close(device)
+              return True
+
+          def release_file():
+              same()
+              os.unlink(name,dir_fd=parent)
+              require(os.fstat(back).st_nlink == 0)
+              os.close(back)
+              os.fsync(parent)
+              require(name not in os.listdir(parent))
+              return True
 
           def final_witness():
               witness()
-              if created:
+              if creating:
                   require(name not in os.listdir('/root'))
-              if configured:
+              if attempted:
                   fd = os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
                   unbound(fd)
                   os.close(fd)
+              return True
+
+          def setup():
+              global initial,structure,original,namespace,private_base,phase,parent,device,number,path
+              global creating,back,baseline,attempted,attached,watching,last
+              global ext_attempt,ov_attempt,outer_id,overlay_id,free,inodes,held
+              initial,structure,original = run(admission)
+              phase = 'namespace'
+              global root_id
+              (private_base,root_id),(namespace,) = run(clone,receive=1)
+              require(run(witness) is True)
+              number,(parent,device) = run(open_parent,private=True,receive=2)
+              path = '/dev/loop%d'%number
+              phase = 'reservation'
+              creating = True
+              _,(back,) = run(create,private=True,keep=(parent,),receive=1)
+              watching = True
+              last = now()
+              pulse(deadline)
+              work(fresh)
+              baseline = stamp([])
+              for start in range(0,size,128*MiB):
+                  end = start+128*MiB
+                  if now()-last >= 0.45:
+                      pulse(deadline)
+                  baseline = run(lambda: reserve(start,end),keep=(back,),private=True)
+                  require(type(baseline) is str and len(baseline) == 64)
+              phase = 'association'
+              attempted = True
+              work(associate)
+              attached = True
+              pulse(deadline)
+              phase = 'formatter'
+              run(format_device,private=True,no_reply=True)
+              work(formatted)
+              phase = 'filesystem'
+              ext_attempt = True
+              outer_id = work(mount_ext)
+              free,inodes = work(prepare_inner)
+              run(seed,private=True,no_reply=True)
+              phase = 'overlay'
+              ov_attempt = True
+              overlay_id = work(mount_overlay)
+              require(run(witness) is True)
+              phase = 'synthetic'
+              run(synthetic,private=True,no_reply=True)
+              work(result)
+              held = 16*MiB
+              pulse(deadline)
+              gate()
 
           def cleanup():
-              global inner, attached, device, back, original, parent
-              teardown_sample()
-              if merged:
-                  require(any(r[0] == overlay_id and r[4] == root+'/merged' for r in mounts()))
-                  unmount(root+'/merged')
-                  require(not any(r[0] == overlay_id for r in mounts()))
-              if mounted:
-                  require(mount_row(inner,'ext4')[0] == outer_id)
-                  counters(inner)
-                  os.close(inner)
-                  inner = -1
-                  unmount(root)
-                  teardown_sample()
-              if original >= 0:
-                  child(witness,cleanup=True)
-              if configured:
-                  bound(device)
-                  attached = False
-                  detach()
-                  teardown_sample()
+              global namespace,device,back,parent,watching,attached,outer_id
+              require(original >= 0 and namespace >= 0 and not stuck)
+              if watching:
+                  pulse(deadline)
+              if ext_attempt:
+                  work(unwind)
+                  outer_id = None
+              require(run(private_witness,private=True) is True)
               if device >= 0:
-                  unbound(device)
-                  os.close(device)
+                  if watching:
+                      pulse(deadline)
+                  # No new sampler may inherit the final open reference during handoff.
+                  require(run(release_loop,private=True,keep=handles(),relinquish=(device,),
+                              monitor=False,limit=now()+0.4) is True)
                   device = -1
-              if created:
-                  same()
-                  if configured:
-                      require(mapping(back,size) == baseline)
-                  teardown_sample()
-                  os.unlink(name,dir_fd=parent)
-                  require(os.fstat(back).st_nlink == 0)
-                  os.close(back)
+                  attached = False
+              if back >= 0:
+                  if attempted:
+                      work(settled)
+                  pulse(deadline)
+                  require(run(release_file,private=True,keep=(back,parent),relinquish=(back,),
+                              monitor=False,limit=now()+0.4) is True)
                   back = -1
-                  os.fsync(parent)
-                  require(name not in os.listdir(parent))
+                  watching = False
+                  require(now()-last <= 2)
               if parent >= 0:
                   os.close(parent)
                   parent = -1
-              if original >= 0:
-                  if os.stat('/proc/self/ns/mnt').st_ino != os.fstat(original).st_ino:
-                      check(lib.setns(original,0x20000))
-                  require(os.stat('/proc/self/ns/mnt').st_ino == os.fstat(original).st_ino)
-                  os.close(original)
-                  original = -1
-                  witness()
-                  child(final_witness,cleanup=True)
-                  teardown_sample()
-              require(now() < deadline and not stale)
+              os.close(namespace)
+              namespace = -1
+              return (run(final_witness) is True and not stale and not stuck
+                      and not cancelled and now() < deadline)
 
           def verdict(ok, witness_ok, stop):
               return ok and witness_ok and not stop
@@ -658,24 +846,26 @@ jobs:
           signal.signal(signal.SIGTERM,stopping)
           signal.signal(signal.SIGINT,stopping)
           start = now()
+          deadline = start+2
+          finish = start+3
           try:
               require(os.geteuid() == 0 and sys.version_info[:2] == (3,12))
               protect()
-              routes()
-              start = worker_start()
+              start = run(worker_start)
               deadline = start+200
-              signal.setitimer(signal.ITIMER_REAL, max(0.01,start+290-now()))
+              finish = start+290
+              signal.setitimer(signal.ITIMER_REAL,max(0.01,finish-now()))
               setup()
-              phase = 'complete'
               gate()
+              phase = 'complete'
               primary = True
           except BaseException:
               primary = False
           finally:
-              deadline = start+290
+              draining = True
+              deadline = finish
               try:
-                  cleanup()
-                  cleaned = True
+                  cleaned = cleanup() is True and not cancelled
               except BaseException:
                   cleaned = False
           ok = verdict(primary,cleaned,cancelled)
