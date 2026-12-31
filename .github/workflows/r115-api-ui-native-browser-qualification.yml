@@ -64,7 +64,7 @@ jobs:
           phases = ('source sdk cpython nuget browser_inputs wheels versions pip unpack restore publish endpoint export '
                     'credentials sandbox primary chart https stop start revised expired '
                     'render timer shutdown').split()
-          pin = '6430d7bb2403acc7cdf2df8b0f464812a20610c9d3e068e1872e58ac20d75654'
+          pin = 'f588037006ccf312168888183b034f14b7d67b828de7e6b5f71798e071fc0741'
           sha = sys.argv[1]
 
           def require(test):
@@ -156,6 +156,84 @@ jobs:
               stores.append((path,size,nodes))
               storage()
 
+          # One bounded browser-only stream. No message from verify can advance it.
+          route = ('setup root binds proc pivot credentials exec loader adapter isolation client filter '
+                   'profile chrome_exec cdp_wait cdp_connect cdp_version version status_page status_rows '
+                   'renderer_page renderer_scan ready_send ready_receive navigation chrome_close results done').split()
+          rows = 'pid_no net_no bpf_no pid_parse net_parse bpf_parse'.split()
+          checks = ('proc_status renderer_uid renderer_filter renderer_nspid renderer_namespace '
+                    'renderer_ancestry renderer_cmd renderer_flags renderer_identity renderer_count').split()
+          causes = 'denied missing timeout closed os_error malformed import_error mismatch unknown setup_error'.split()
+          trace_rx = None
+          trace_index = 0
+          trace_bad = trace_eof = False
+          first = None
+
+          def status_text(code):
+              require(-64 <= code <= 255)
+              return 'signal_%d' % -code if code < 0 else 'exit_%d' % code
+
+          def record(raw):
+              global trace_index,first
+              require(0 < len(raw) < 64 and first is None and trace_index < len(route))
+              msg = raw.decode('ascii')
+              if msg == route[trace_index]:
+                  trace_index += 1
+                  return
+              tag,where,why,value = msg.split(':')
+              require(tag == 'fail' and trace_index and why in causes)
+              last = route[trace_index-1]
+              require(where == last or (last == 'status_rows' and where in rows) or
+                      (last == 'renderer_scan' and where in checks))
+              chrome = 'unknown'
+              if value != 'na':
+                  require(str(int(value)) == value and route.index('cdp_wait') <= trace_index-1 <= route.index('chrome_close'))
+                  chrome = status_text(int(value))
+              first = (where,why,chrome)
+
+          def read_trace():
+              global trace_bad,trace_eof
+              if trace_rx is None or trace_eof or trace_bad:
+                  return
+              for _ in range(len(route)+2):
+                  try:
+                      raw = trace_rx.recv(64)
+                      if not raw:
+                          trace_eof = True
+                          return
+                      record(raw)
+                  except BlockingIOError:
+                      return
+                  except (OSError,ValueError):
+                      trace_bad = True
+                      return
+              trace_bad = True
+
+          def trace_ok():
+              return trace_eof and not trace_bad and first is None and trace_index == len(route)
+
+          # PID 1 writes the inactive slot before publishing the index. The last
+          # complete survey survives failure without satisfying the normal disk gate.
+          survey = mmap.mmap(-1,65)
+          exits = mmap.mmap(-1,12)
+          actors = ('acquire','prepare','api','ui','verify','browser')
+
+          def publish_survey():
+              slot = 1-survey[0]
+              struct.pack_into('!4Q',survey,1+slot*32,*disk)
+              survey[0] = slot
+
+          def latest_survey():
+              values = struct.unpack_from('!4Q',survey,1+survey[0]*32)
+              if 0 < values[3] < 100000 and all(v <= cap*unit for v,cap in zip(values[:3],(4096,64,1024))):
+                  return values
+              return None
+
+          def observed(role):
+              code = struct.unpack_from('!H',exits,2*actors.index(role))[0]
+              return status_text(code-65) if 1 <= code <= 320 else 'unknown'
+
+
           def storage():
               used = [0,0,0]
               for path,size,nodes in stores:
@@ -167,6 +245,7 @@ jobs:
               for index,value in enumerate(used):
                   disk[index] = max(disk[index],value)
               disk[3] += 1
+              publish_survey()
 
           def overlay(name,size,nodes,mode):
               backing = top/name
@@ -224,7 +303,10 @@ jobs:
 
           # Only unprivileged children evaluate the adapter. Never interpolate a runner script.
           loader = '''
-          import hashlib, sys, urllib.request
+          import os, sys
+          if sys.argv[1] == 'browser':
+              os.write(4,b'loader')
+          import hashlib, urllib.request
           role, digest, rev = sys.argv[1:]
           path = '/client/adapter.py' if role == 'browser' else '/build/adapter.py'
           if role == 'acquire':
@@ -276,7 +358,7 @@ jobs:
               armed = True
               active()
 
-          def browser_root():
+          def browser_root(mark):
               # Chrome needs a real namespace root and its own /proc/self/uid_map and gid_map.
               # Clone only for this role. Other roles retain their read-only proc and chroot.
               os.unshare(os.CLONE_NEWNS)
@@ -297,6 +379,7 @@ jobs:
 
               # Sources below sealed build are unprivileged. Pin each directory without
               # following symlinks. Never resolve a package-controlled destination.
+              mark('binds')
               flags = os.O_DIRECTORY|os.O_NOFOLLOW|os.O_PATH
               build = os.open(jail/'build',flags)
               bundle = os.open('bundle',flags,dir_fd=build)
@@ -317,8 +400,10 @@ jobs:
               for src,name in (('profile','tmp'),('shared','dev/shm')):
                   (root/name).mkdir()
                   mount(top/src,root/name,'',4096)
+              mark('proc')
               mount('proc',root/'proc','proc',14,'subset=pid')
               require(not (root/'proc/sys').exists() and (root/'proc/self/uid_map').exists())
+              mark('pivot')
               os.chdir(root)
               # x86_64 pivot_root. Disconnect only the inherited private clone of the
               # previous root before dropping privilege. No original mount is modified.
@@ -335,12 +420,22 @@ jobs:
               pid = os.fork()
               if pid:
                   return pid
+              trace_fd = channels[1].fileno() if role == 'browser' else None
+              current = 'setup'
+              def mark(name):
+                  nonlocal current
+                  current = name
+                  os.write(trace_fd,name.encode())
               try:
+                  if trace_fd is not None:
+                      mark('setup')
                   enter('build' if build else 'verify' if role == 'browser' else role)
                   home = '/prep' if build else '/'+role
                   uid = 1654 if build or role == 'api' else 12002 if role == 'ui' else 12003 if role == 'browser' else 12004
                   if role == 'browser':
-                      browser_root()
+                      mark('root')
+                      browser_root(mark)
+                      mark('credentials')
                       home = '/tmp'
                   else:
                       os.chroot(jail)
@@ -362,11 +457,21 @@ jobs:
                   dup = [fcntl.fcntl(sock.fileno(),fcntl.F_DUPFD,32) for sock in channels]
                   for n,fd in enumerate(dup,3):
                       os.dup2(fd,n)
+                  if role == 'browser':
+                      trace_fd = 4
                   os.closerange(3+len(dup),1048576)
                   if not build:
                       active()
+                  if role == 'browser':
+                      mark('exec')
                   os.execve(binary,[binary,'-IB','-c',loader,role,pin,sha],env)
-              except BaseException:
+              except BaseException as error:
+                  if trace_fd is not None:
+                      cause = 'denied' if isinstance(error,PermissionError) else 'missing' if isinstance(error,FileNotFoundError) else 'setup_error'
+                      try:
+                          os.write(trace_fd,('fail:'+current+':'+cause+':na').encode())
+                      except OSError:
+                          pass
                   os._exit(126)
 
           def batch(names, expected, connections):
@@ -399,13 +504,18 @@ jobs:
                           else:
                               require(token.decode() == name)
                           notify(token.decode())
+                  failed = None
                   for pid in list(pending):
                       done,status = os.waitpid(pid,os.WNOHANG)
                       if done:
-                          if status:
-                              notify(pending[pid]+'_exit')
-                              raise ValueError
-                          del pending[pid]
+                          name = pending.pop(pid)
+                          code = os.waitstatus_to_exitcode(status)
+                          struct.pack_into('!H',exits,2*actors.index(name),code+65)
+                          if status and failed is None:
+                              failed = name
+                  if failed:
+                      notify(failed+'_exit')
+                      raise ValueError
                   if not pending and data == b'':
                       break
                   time.sleep(.1)
@@ -453,7 +563,7 @@ jobs:
               a,b = socket.socketpair(type=socket.SOCK_SEQPACKET)
               c,d = socket.socketpair(type=socket.SOCK_SEQPACKET)
               e,f = socket.socketpair(type=socket.SOCK_SEQPACKET)
-              batch(['api','ui','verify','browser'],phases[13:],[(a,),(c,),(b,d,e),(f,)])
+              batch(['api','ui','verify','browser'],phases[13:],[(a,),(c,),(b,d,e),(f,trace_tx)])
               storage()
               notify('disk:%d:%d:%d:%d' % tuple(disk))
               active()
@@ -474,6 +584,7 @@ jobs:
                       os._exit(0)
                   except BaseException:
                       os._exit(1)
+              trace_tx.close()
               # PID 1 death reaps the entire private pid namespace. This parent shares
               # the private mount namespace, with no inherited workload file handles.
               while True:
@@ -575,6 +686,7 @@ jobs:
                               'filesystem','adapter','network','offline','seal',
                               'acquire_exit','prepare_exit','api_exit','ui_exit','verify_exit','browser_exit'))
                       if label.endswith('_exit'):
+                          read_trace()
                           stage = label
                       else:
                           stage = work = label
@@ -650,17 +762,23 @@ jobs:
               groups()
               receiver,sender = socket.socketpair(type=socket.SOCK_SEQPACKET)
               receiver.setblocking(False)
+              trace_rx,trace_tx = socket.socketpair(type=socket.SOCK_SEQPACKET)
+              trace_rx.setblocking(False)
               stage = work = 'namespace'
               child = os.fork()
               if not child:
                   try:
+                      trace_rx.close()
                       receiver.close()
                       supervisor()
                   except BaseException:
                       os._exit(1)
+              trace_tx.close()
               sender.close()
               reason = 'role_failure'
               while True:
+                  read_trace()
+                  require(not trace_bad)
                   drain()
                   if cancel or clock() >= end:
                       reason = 'cancel' if cancel else 'deadline'
@@ -679,8 +797,18 @@ jobs:
               cleanup()
           except BaseException:
               clean = False
-          passed = 55000 <= timer_ms <= 75000 and ok and clean and armed and not barrier[0] and not cancel and reason == 'complete' and samples > 1 and disk[3] > 1
-          print('sampled_build_state_other_bytes=%d,%d,%d storage_samples=%d' % tuple(disk),flush=True)
+          read_trace()
+          passed = trace_ok() and 55000 <= timer_ms <= 75000 and ok and clean and armed and not barrier[0] and not cancel and reason == 'complete' and samples > 1 and disk[3] > 1
+          last = route[trace_index-1] if trace_index else 'unknown'
+          where,why,chrome = first or ('unknown','unknown','unknown')
+          integrity = 'invalid' if trace_bad else 'complete' if trace_ok() else 'failure' if first else 'incomplete'
+          print('browser_trace=%s checkpoint=%s failure_at=%s cause=%s chrome=%s browser=%s verify=%s' %
+                (integrity,last,where,why,chrome,observed('browser'),observed('verify')),flush=True)
+          snapshot = latest_survey()
+          if snapshot:
+              print('sampled_build_state_other_bytes=%d,%d,%d storage_samples=%d' % snapshot,flush=True)
+          else:
+              print('storage_samples=unknown',flush=True)
           print('api_ui_verifier_memory_peak_bytes=%d,%d,%d' % tuple(peaks[3:6]),flush=True)
           if passed:
               print('sandbox=verified sessions=BTC_ETH presets=100_300_1000 UTC_close_identity=matched gap_zoom_RSI=verified comparison_revision_expiry=verified outage_reconnect=verified timer_ms=%d' % timer_ms,flush=True)
