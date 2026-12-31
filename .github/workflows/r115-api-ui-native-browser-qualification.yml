@@ -64,7 +64,7 @@ jobs:
           phases = ('source sdk cpython nuget browser_inputs wheels versions pip unpack restore publish endpoint export '
                     'credentials sandbox primary chart https stop start revised expired '
                     'render timer shutdown').split()
-          pin = 'f588037006ccf312168888183b034f14b7d67b828de7e6b5f71798e071fc0741'
+          pin = 'faa55af50f5b0d84c59cdc33a15f7f96e2774919b592cd2ca1a307cd0d7e0482'
           sha = sys.argv[1]
 
           def require(test):
