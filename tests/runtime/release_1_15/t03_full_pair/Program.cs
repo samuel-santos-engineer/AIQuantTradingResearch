@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Security;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -313,6 +314,62 @@ internal static class Program
         return artifact;
     }
 
+    private const int RequestLimit = 4096;
+
+    // Standalone copy of the D4 ResearchSnapshotJson.Parse envelope checks.
+    // Never pass a stream to JsonDocument: it can consume a forbidden BOM.
+    private static JsonDocument ParseEnvelope(byte[] bytes)
+    {
+        if (bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble)) throw new JsonException();
+        _ = new UTF8Encoding(false, true).GetString(bytes);
+        var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { MaxDepth = 8 });
+        var objects = new Stack<HashSet<string>?>(); var counts = new Stack<int>(); var tokens = 0;
+        while (reader.Read())
+        {
+            if (++tokens > 250000) throw new JsonException();
+            if (reader.TokenType is JsonTokenType.StartObject or JsonTokenType.StartArray)
+            {
+                CountValue(); objects.Push(reader.TokenType == JsonTokenType.StartObject ? new(StringComparer.Ordinal) : null); counts.Push(0);
+            }
+            else if (reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray) { objects.Pop(); counts.Pop(); }
+            else if (reader.TokenType == JsonTokenType.PropertyName)
+            {
+                if (reader.ValueSpan.Length > 384) throw new JsonException();
+                var key = reader.GetString()!; Unicode(key);
+                if (Encoding.UTF8.GetByteCount(key) > 64 || objects.Peek() is not { } set || !set.Add(key) || set.Count > 32) throw new JsonException();
+            }
+            else
+            {
+                CountValue();
+                if (reader.TokenType == JsonTokenType.String)
+                { if (reader.ValueSpan.Length > 1536) throw new JsonException(); var value = reader.GetString()!; Unicode(value); if (Encoding.UTF8.GetByteCount(value) > 256) throw new JsonException(); }
+                if (reader.TokenType == JsonTokenType.Number)
+                {
+                    var lexeme = Encoding.UTF8.GetString(reader.ValueSpan);
+                    if (lexeme.Length > 64) throw new JsonException();
+                    var parts = lexeme.ToLowerInvariant().Split('e'); var exponent = parts.Length == 1 ? 0 : int.TryParse(parts[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsedExponent) ? parsedExponent : throw new JsonException();
+                    if (exponent is < -24 or > 24) throw new JsonException();
+                    var dot = parts[0].IndexOf('.'); var fraction = dot < 0 ? 0 : parts[0].Length - dot - 1;
+                    var integer = BigInteger.Parse(parts[0].Replace(".", "", StringComparison.Ordinal), CultureInfo.InvariantCulture);
+                    var shift = exponent - fraction;
+                    if (shift >= 0 ? BigInteger.Abs(integer) * BigInteger.Pow(10, shift) > BigInteger.Pow(10, 24) :
+                        BigInteger.Abs(integer) > BigInteger.Pow(10, 24 - shift)) throw new JsonException();
+                }
+            }
+        }
+        return JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
+        void CountValue()
+        {
+            if (objects.Count == 0 || objects.Peek() is not null) return;
+            var n = counts.Pop() + 1; if (n > 2048) throw new JsonException(); counts.Push(n);
+        }
+    }
+    private static void Unicode(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+            if (char.IsSurrogate(value[i]) && (!char.IsHighSurrogate(value[i]) || ++i >= value.Length || !char.IsLowSurrogate(value[i]))) throw new JsonException();
+    }
+
     private static void Exact(JsonElement obj, params string[] keys)
     {
         Require(obj.ValueKind == JsonValueKind.Object &&
@@ -360,30 +417,28 @@ internal static class Program
                 await Error(ctx, 415, "UNSUPPORTED_MEDIA_TYPE");
                 return;
             }
-            using var doc = await JsonDocument.ParseAsync(request.Body,
-                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false }, deadline.Token);
+            if (request.ContentLength > RequestLimit)
+            {
+                await Error(ctx, 413, "REQUEST_TOO_LARGE");
+                return;
+            }
+            var buffer = new byte[RequestLimit + 1];
+            int length = 0;
+            while (true)
+            {
+                int count = await request.Body.ReadAsync(buffer.AsMemory(length), deadline.Token);
+                if (count == 0) break;
+                length += count;
+                if (length > RequestLimit)
+                {
+                    await Error(ctx, 413, "REQUEST_TOO_LARGE");
+                    return;
+                }
+            }
+            deadline.Token.ThrowIfCancellationRequested();
+            using var doc = ParseEnvelope(buffer[..length]);
             var root = doc.RootElement;
             Exact(root, "schemaVersion", "instrument", "requestEpoch", "knownIdentity");
-            // Envelope errors precede semantic checks, including duplicate keys in knownIdentity.
-            static void Envelope(JsonElement value)
-            {
-                if (value.ValueKind == JsonValueKind.Object)
-                {
-                    int count = 0;
-                    foreach (var item in value.EnumerateObject())
-                    {
-                        Require(++count <= 32 && Utf8.GetByteCount(item.Name) <= 64);
-                        Envelope(item.Value);
-                    }
-                }
-                else if (value.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var item in value.EnumerateArray()) Envelope(item);
-                }
-                else if (value.ValueKind == JsonValueKind.String)
-                    Require(Utf8.GetByteCount(value.GetString()!) <= 256);
-            }
-            Envelope(root);
             static string Text(JsonElement obj, string name) => obj.GetProperty(name).GetString() ?? throw new JsonException();
             if (!Regex.IsMatch(Text(root, "schemaVersion"), @"\A1\.(?:0|[1-9][0-9]?)\z"))
             {
@@ -420,7 +475,14 @@ internal static class Program
                 }
             }
         }
-        catch (Exception e) when (e is InvalidDataException or InvalidOperationException or JsonException)
+        catch (Microsoft.AspNetCore.Http.BadHttpRequestException e)
+        {
+            if (e.StatusCode == 413) await Error(ctx, 413, "REQUEST_TOO_LARGE");
+            else await Error(ctx, 400, "MALFORMED_REQUEST");
+            return;
+        }
+        catch (Exception e) when (e is InvalidDataException or InvalidOperationException or JsonException
+            or DecoderFallbackException or FormatException or OverflowException)
         {
             await Error(ctx, 400, "MALFORMED_REQUEST");
             return;
@@ -473,7 +535,7 @@ internal static class Program
                 builder.Logging.ClearProviders();
                 builder.WebHost.ConfigureKestrel(k =>
                 {
-                    k.Limits.MaxRequestBodySize = 4096;
+                    k.Limits.MaxRequestBodySize = RequestLimit;
                     k.Listen(IPAddress.Loopback, 0, o => o.UseHttps(certificate));
                 });
                 await using var app = builder.Build();
