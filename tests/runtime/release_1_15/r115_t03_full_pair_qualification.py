@@ -279,7 +279,7 @@ def prepare():
     for project in (PROJECT, APP):
         dotnet('restore', project, *target, '--locked-mode', '--source', '/build/feed', '-p:NuGetAudit=false')
     phase('publish')
-    dotnet('publish', APP, *options, '-o', str(OUT), '-p:UseAppHost=false', '-p:DebugType=None')
+    dotnet('publish', APP, *options, '-o', str(OUT), '-p:UseAppHost=false', '-p:DebugType=None', '-p:PublishDocumentationFiles=false')
     required = {'T03FullPair.dll', 'T03FullPair.deps.json', 'T03FullPair.runtimeconfig.json',
                 'Microsoft.Data.Sqlite.dll', 'SQLitePCLRaw.batteries_v2.dll', 'SQLitePCLRaw.core.dll',
                 'SQLitePCLRaw.provider.e_sqlite3.dll', 'libe_sqlite3.so'}

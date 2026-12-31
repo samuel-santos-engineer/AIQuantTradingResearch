@@ -65,7 +65,7 @@ jobs:
           end = start+1680
           hard = start+1790
           phases = 'source sdk nuget loopback versions restore publish build test trx trx_pass'.split()
-          pin = 'e9f0475151f9088d362425f02541f4dafdc828900228bb4a6094ba52d7bb5beb'
+          pin = '5c73b3d4955309a799560f005d3e34fd4d78cdea188131b847cf4e85a2440ddf'
           sha = sys.argv[1]
 
           def require(test):
