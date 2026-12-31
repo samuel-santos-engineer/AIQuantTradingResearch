@@ -650,7 +650,11 @@ def wait_for(action, seconds=45):
         except (OSError, ValueError, KeyError) as error:
             last = error
         time.sleep(.2)
-    raise AssertionError("Bounded wait expired: " + str(last))
+    raise ObservationTimeout()
+
+
+class ObservationTimeout(AssertionError):
+    pass
 
 
 class Browser:
@@ -890,9 +894,53 @@ def paired_matrix(browser, opener, port_number, url, lifecycle, result, final_ob
         control.ws.close()
 
 
+# Browser-only FD 4 is a separate one-way diagnostic path. Never send exception
+# text, endpoints, process arguments, profile contents or arbitrary CDP values.
+detail = 'adapter'
+reported = False
+
+
+def checkpoint(name):
+    global detail
+    detail = name
+    message = name.encode('ascii')
+    assert os.write(4, message) == len(message)
+
+
+def failure(error, process=None):
+    global reported
+    if reported:
+        return
+    reported = True
+    status = process.poll() if process is not None else None
+    code = 'unknown'
+    if isinstance(error, PermissionError):
+        code = 'denied'
+    elif isinstance(error, FileNotFoundError):
+        code = 'missing'
+    elif isinstance(error, (TimeoutError, sp.TimeoutExpired, ObservationTimeout)):
+        code = 'timeout'
+    elif isinstance(error, (ConnectionError, EOFError)):
+        code = 'closed'
+    elif isinstance(error, OSError):
+        code = 'os_error'
+    elif isinstance(error, (ValueError, KeyError, TypeError, StopIteration)):
+        code = 'malformed'
+    elif isinstance(error, ImportError):
+        code = 'import_error'
+    elif isinstance(error, AssertionError):
+        code = 'mismatch'
+    message = ('fail:%s:%s:%s' % (detail, code, 'na' if status is None else status)).encode('ascii')
+    assert os.write(4, message) == len(message)
+
+
 def renderer_proof(root, pid, launcher):
     """Compare one live renderer with the actual Chrome parent, not with a container flag."""
+    global detail
+
     def read_status(number):
+        global detail
+        detail = 'proc_status'
         fields = {}
         for line in (root/str(number)/'status').read_text().splitlines():
             name, sep, value = line.partition(':')
@@ -902,7 +950,10 @@ def renderer_proof(root, pid, launcher):
         return fields
 
     def limits(fields):
+        global detail
+        detail = 'renderer_uid'
         assert fields['Uid'] == ['12003'] * 4
+        detail = 'renderer_filter'
         assert fields['NoNewPrivs'] == ['1'] and fields['Seccomp'] == ['2']
         count, = fields['Seccomp_filters']
         assert count.isdecimal() and int(count) > 0
@@ -914,11 +965,14 @@ def renderer_proof(root, pid, launcher):
     parent = read_status(launcher)
     child = read_status(pid)
     assert limits(child) > limits(parent)
+    detail = 'renderer_nspid'
     assert parent['NSpid'] == [str(launcher)]
     assert child['NSpid'][0] == str(pid) and len(child['NSpid']) > 1
     assert all(x.isdecimal() and int(x) > 0 for x in child['NSpid'])
+    detail = 'renderer_namespace'
     assert all(a > 0 and b > 0 and a != b for a, b in zip(namespaces(launcher), namespaces(pid)))
     for _ in range(16):
+        detail = 'renderer_ancestry'
         ppid, = child['PPid']
         if ppid == str(launcher):
             return
@@ -929,44 +983,60 @@ def renderer_proof(root, pid, launcher):
 
 def sandbox_status(browser, process):
     import re
+    global detail
+    checkpoint('status_page')
     browser.call('Page.navigate', url='chrome://sandbox/')
     status = wait_for(lambda: browser.js('document.body.innerText') if
                       browser.js("document.body.innerText.includes('Seccomp-BPF')") else None, seconds=10)
-    for feature in ('PID namespaces', 'Network namespaces', 'Seccomp-BPF sandbox'):
+    checkpoint('status_rows')
+    for feature, field in zip(('PID namespaces', 'Network namespaces', 'Seccomp-BPF sandbox'),
+                              ('pid', 'net', 'bpf'), strict=True):
         # Chrome also reports a distinct TSYNC row. Never accept two answers for one capability.
         rows = [line.strip() for line in status.splitlines()
                 if feature.casefold() in line.casefold() and not
                 re.fullmatch(r'Seccomp-BPF sandbox supports TSYNC\s+(Yes|No)', line.strip())]
+        denied = len(rows) == 1 and re.fullmatch(re.escape(feature) + r'\s+No', rows[0])
+        detail = field + ('_no' if denied else '_parse')
         assert len(rows) == 1 and re.fullmatch(re.escape(feature) + r'\s+Yes', rows[0])
+    checkpoint('renderer_page')
     browser.call('Page.navigate', url='data:text/html,<title>renderer-ready</title>')
     wait_for(lambda: browser.js('document.title') == 'renderer-ready', seconds=5)
     assert process.poll() is None and os.getuid() == 12003
+    checkpoint('renderer_scan')
     root = Path('/proc')
     renderers = 0
     for entry in root.glob('[0-9]*'):
+        detail = 'renderer_cmd'
         cmd = (entry/'cmdline').read_bytes().split(b'\0')
         if b'--type=renderer' not in cmd:
             continue
+        detail = 'renderer_flags'
         assert not any(x.startswith((b'--no-sandbox', b'--disable-seccomp-filter-sandbox',
                                      b'--disable-namespace-sandbox')) for x in cmd)
         renderer_proof(root, int(entry.name), process.pid)
+        detail = 'renderer_identity'
         assert (entry/'cmdline').read_bytes().split(b'\0') == cmd
         renderers += 1
+    detail = 'renderer_count'
     assert renderers and process.poll() is None
 
 
 
 def render():
-    global connect
+    global connect, detail
+    checkpoint('isolation')
     assert __debug__ and os.getuid() == 12003 and 'AIQ_RESEARCH_API_KEY' not in os.environ
     assert all(not os.path.exists(p) for p in ('/state','/build/secret','/api','/verify','/ui'))
+    checkpoint('client')
     sys.path.insert(0,'/client')
     from websockets.sync.client import connect
     from websockets import __version__
     assert __version__ == '15.0.1'
     channel = packet(3)
     channel.settimeout(120)
+    checkpoint('filter')
     baseline()
+    checkpoint('profile')
     url = 'http://wp07-ui:8501'
     output = Path(tempfile.mkdtemp(prefix='render-'))
     result = dict(PUBLIC_RUNTIME_VERIFIED=False,mode=MODE,cases={})
@@ -981,23 +1051,31 @@ def render():
     try:
         chrome_port = port()
         chrome = Path('/opt/google/chrome/chrome')
+        checkpoint('chrome_exec')
         process = subprocess.Popen([str(chrome), '--headless=new', '--disable-gpu', '--no-first-run',
             '--disable-background-networking', '--disable-component-update', '--disable-sync',
             '--remote-allow-origins=http://localhost', '--user-data-dir='+str(output/'profile'),
             '--remote-debugging-address=127.0.0.1', '--remote-debugging-port='+str(chrome_port), 'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
             env=dict(os.environ))
+        checkpoint('cdp_wait')
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         targets = wait_for(lambda: json.load(opener.open(f'http://127.0.0.1:{chrome_port}/json', timeout=2)))
+        checkpoint('cdp_connect')
         browser = Browser(next(t['webSocketDebuggerUrl'] for t in targets if t['type']=='page'))
         browser.call('Page.enable'); browser.call('Network.enable')
+        checkpoint('cdp_version')
         result['browser'] = browser.call('Browser.getVersion')['product']
 
+        checkpoint('version')
         assert result['browser'].endswith('/159.0.8154.112')
         sandbox_status(browser, process)
+        checkpoint('ready_send')
         channel.sendall(b'ready')
+        checkpoint('ready_receive')
         key_hash = receive(channel)
         assert re.fullmatch('[0-9a-f]{64}',key_hash)
+        checkpoint('navigation')
         browser.call('Page.navigate', url=url)
         graph = wait_for(browser.graph)
         assert graph['instrument']=='BTC/USD' and len(graph['candleTimes'])==1000
@@ -1042,6 +1120,10 @@ def render():
         result['cases']['no_CDN_or_browser_upstream'] = 'PASS'
         assert sequence == len(ACTIONS) and result['cases'] == dict.fromkeys(CASES,'PASS')
         assert process.poll() is None
+        checkpoint('chrome_close')
+    except BaseException as error:
+        failure(error, process)
+        raise
     finally:
         if browser:
             try:
@@ -1050,8 +1132,13 @@ def render():
                 pass
             browser.ws.close()
         if process:
-            assert process.wait(10) == 0
+            try:
+                assert process.wait(10) == 0
+            except BaseException as error:
+                failure(error, process)
+                raise
     assert browser.network_valid
+    checkpoint('results')
     channel.sendall(MODE.encode())
     for name in ('btc','eth','revised','expired'):
         channel.sendall(result['charts'][name].encode())
@@ -1063,7 +1150,16 @@ def render():
 
 if __name__ == '__main__':
     role = sys.argv[1]
-    assert __debug__ and os.getuid() == dict(acquire=1654,prepare=1654,api=1654,ui=12002,verify=12004,browser=12003)[role]
-    if role not in ('acquire','prepare'):
-        assert sys.version_info[:3] == (3,13,18)
-    dict(acquire=acquire,prepare=prepare,api=api,ui=ui,verify=verify,browser=render)[role]()
+    if role == 'browser':
+        checkpoint('adapter')
+    try:
+        assert __debug__ and os.getuid() == dict(acquire=1654,prepare=1654,api=1654,ui=12002,verify=12004,browser=12003)[role]
+        if role not in ('acquire','prepare'):
+            assert sys.version_info[:3] == (3,13,18)
+        dict(acquire=acquire,prepare=prepare,api=api,ui=ui,verify=verify,browser=render)[role]()
+        if role == 'browser':
+            checkpoint('done')
+    except BaseException as error:
+        if role == 'browser':
+            failure(error)
+        raise
