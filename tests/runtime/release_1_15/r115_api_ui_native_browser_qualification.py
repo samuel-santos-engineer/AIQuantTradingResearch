@@ -659,7 +659,7 @@ class ObservationTimeout(AssertionError):
 
 class Browser:
     def __init__(self, url):
-        self.ws = connect(url, origin="http://localhost", max_size=32_000_000)
+        self.ws = connect(url, proxy=None, origin="http://localhost", max_size=32_000_000)
         self.sequence = 0
         self.network_valid = True
         self.ui_request = self.stream_socket = False
@@ -788,7 +788,7 @@ def chart_digest(graph):
     return hashlib.sha256(json.dumps([graph['identity'], rows], sort_keys=True).encode()).hexdigest()
 
 
-def paired_matrix(browser, opener, port_number, url, lifecycle, result, final_observations):
+def paired_matrix(browser, discovery, url, lifecycle, result, final_observations):
     from datetime import datetime, timedelta
     from decimal import Decimal
 
@@ -818,12 +818,10 @@ def paired_matrix(browser, opener, port_number, url, lifecycle, result, final_ob
     def text():
         return browser.js('document.body.innerText')
 
-    control = Browser(json.load(opener.open(
-        f'http://127.0.0.1:{port_number}/json/version', timeout=2))['webSocketDebuggerUrl'])
+    control = discovery.target()
     context = control.call('Target.createBrowserContext')['browserContextId']
     target = control.call('Target.createTarget', url='about:blank', browserContextId=context)['targetId']
-    targets = json.load(opener.open(f'http://127.0.0.1:{port_number}/json', timeout=2))
-    second = Browser(next(t['webSocketDebuggerUrl'] for t in targets if t['id'] == target))
+    second = discovery.target(target)
     try:
         second.call('Network.enable')
         second.call('Page.navigate', url=url)
@@ -934,54 +932,196 @@ def failure(error, process=None):
     assert os.write(4, message) == len(message)
 
 
-def renderer_proof(root, pid, launcher):
-    """Compare one live renderer with the actual Chrome parent, not with a container flag."""
-    global detail
+class Discovery:
+    def __init__(self, process, port):
+        self.process = process
+        self.addr = '127.0.0.1:%d' % port
+        self.local = '0100007F:%04X' % port
+        self.inode = None
 
-    def read_status(number):
+    def owner(self):
+        # Check the listener inode against the launched browser's open sockets.
+        assert self.process.poll() is None
+        root = Path('/proc')/str(self.process.pid)
+        rows = (root/'net/tcp').read_text().splitlines()[1:]
+        listeners = [r[9] for r in map(str.split, rows) if r[1]==self.local and r[3]=='0A']
+        if not listeners and not self.inode:
+            raise ConnectionRefusedError
+        inode, = listeners
+        assert int(inode)>0 and self.inode in (None,inode)
+        for fd in (root/'fd').iterdir():
+            try:
+                if os.readlink(fd)=='socket:['+inode+']':
+                    break
+            except FileNotFoundError:
+                continue
+        else:
+            raise AssertionError
+        self.inode = inode
+
+    def target(self, page=None):
+        # Direct HTTP, no redirects. Pinned sync WebSocket client uses proxy=None.
+        import http.client, contextlib
+        self.owner()
+        with contextlib.closing(http.client.HTTPConnection(self.addr,timeout=2)) as httpc:
+            httpc.request('GET','/json/version' if page is None else '/json')
+            with httpc.getresponse() as reply:
+                assert reply.status == 200
+                data = reply.read(65537)
+                assert len(data)<65537 and reply.length in (0,None)
+                obj = json.loads(data,object_pairs_hook=Browser.unique)
+        if page is None:
+            path = 'browser/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+        else:
+            assert type(obj) is list and type(page) is str
+            obj, = [t for t in obj if t['type']=='page' and (not page or t['id']==page)]
+            assert not page or page==obj['id']
+            path = 'page/'+obj['id']
+            assert re.fullmatch('page/[A-F0-9]{32}',path)
+        url = obj['webSocketDebuggerUrl']
+        assert re.fullmatch(re.escape('ws://'+self.addr+'/devtools/')+path,url)
+        self.owner()
+        result = Browser(url)
+        self.owner()
+        return result
+
+    def census(self, control):
+        self.owner()
+        roles = {}
+        rows = control.call('SystemInfo.getProcessInfo')['processInfo']
+        assert type(rows) is list and 1 <= len(rows) <= 256
+        for row in rows:
+            pid,role = row['id'],row['type']
+            assert type(pid) is int and pid>0 and pid not in roles
+            assert type(role) is str and role.strip()==role and role
+            assert role.lower() not in ('browser','renderer') or role==role.lower()
+            roles[pid] = role
+        assert [p for p in roles if roles[p]=='browser']==[self.process.pid]
+        ids = {p for p in roles if roles[p]=='renderer'}
+        assert ids
+        return ids
+
+
+def renderer_args(raw, stat):
+    a,b,c,d = map(int,stat[45:49])
+    assert 0<a<b==c<d and raw.endswith(b'\0')
+    args = raw[:-1].split(b'\0')
+    if len(args)==1:
+        # Chromium snprintf capacity and Linux proctitle page limit.
+        assert len(raw)<min(d-a-1,4096)
+        args = args[0].split(b' ')
+    else:
+        assert len(raw)==b-a
+    assert args[:2]==[CHROME,b'--type=renderer']
+    assert all(x and re.fullmatch(rb'[!-~]+',x) for x in args)
+    for arg in args[2:]:
+        assert arg.startswith(b'--')
+        assert not arg.startswith((b'--type', b'--no-sandbox', b'--disable-seccomp-filter-sandbox',
+                                   b'--disable-namespace-sandbox', b'--allow-sandbox-debugging'))
+
+
+CHROME = b'/opt/google/chrome/chrome'
+
+
+def prove(discovery,control,stack):
+    import select
+    global detail
+    launcher = discovery.process.pid
+    proc = Path('/proc')
+    poll = select.poll()
+    pins = {}
+
+    def inspect(pid):
         global detail
+        detail = 'renderer_identity'
+        if pid not in pins:
+            fd = os.pidfd_open(pid)
+            stack.callback(os.close,fd)
+            poll.register(fd,select.POLLIN)
+            directory = os.open(proc/str(pid),os.O_DIRECTORY)
+            stack.callback(os.close,directory)
+            pins[pid] = proc/'self/fd'/str(directory)
+        path = pins[pid]
+        assert path.samefile(proc/str(pid)) and (path/'exe').samefile(Path(CHROME.decode()))
+        raw_stat = (path/'stat').read_bytes()
+        assert raw_stat.startswith(('%d (' % pid).encode())
+        stat = raw_stat.rsplit(b') ',1)[1].split()
+        assert stat[0] not in (b'Z',b'X') and int(stat[19])>0
+        raw = (path/'cmdline').read_bytes()
+        if pid in ids:
+            detail = 'renderer_flags'
+            renderer_args(raw,stat)
         detail = 'proc_status'
         fields = {}
-        for line in (root/str(number)/'status').read_text().splitlines():
+        for line in (path/'status').read_text().splitlines():
             name, sep, value = line.partition(':')
             assert sep and name not in fields
             fields[name] = value.split()
-        assert fields['Pid'] == [str(number)]
-        return fields
-
-    def limits(fields):
-        global detail
+        assert fields['Pid']==fields['NSpid'][:1]==[str(pid)]
+        assert fields['PPid']==[stat[1].decode()]
         detail = 'renderer_uid'
-        assert fields['Uid'] == ['12003'] * 4
+        assert fields['Uid']==['12003']*4
         detail = 'renderer_filter'
-        assert fields['NoNewPrivs'] == ['1'] and fields['Seccomp'] == ['2']
+        assert fields['NoNewPrivs']==['1'] and fields['Seccomp']==['2']
         count, = fields['Seccomp_filters']
-        assert count.isdecimal() and int(count) > 0
-        return int(count)
+        assert count.isdecimal() and int(count)>0
+        ns = fields['NSpid']
+        detail = 'renderer_nspid'
+        assert all(x.isdecimal() and int(x)>0 for x in ns)
+        detail = 'renderer_namespace'
+        spaces = tuple((path/'ns'/n).stat().st_ino for n in ('pid','net'))
+        return int(stat[1]),int(count),ns,spaces,stat[19],stat[45:49],raw
 
-    def namespaces(number):
-        return tuple((root/str(number)/'ns'/name).stat().st_ino for name in ('pid', 'net'))
+    def snapshot():
+        global detail
+        detail = 'renderer_cmd'
+        found = {}
+        for path in proc.iterdir():
+            if path.name.isdecimal():
+                cmd = (path/'cmdline').read_bytes()
+                if b'--type=renderer' in re.split(rb'[\0 ]',cmd):
+                    found[int(path.name)] = cmd
+        detail = 'renderer_count'
+        assert found.keys()==ids
+        seen = {launcher:inspect(launcher)}
+        _,base,ns,spaces,*_ = seen[launcher]
+        assert ns==[str(launcher)]
+        for pid in ids:
+            seen[pid] = inspect(pid)
+            assert seen[pid][-1]==found[pid]
+            parent,count,ns,child,*_ = seen[pid]
+            detail = 'renderer_filter'
+            assert count>base
+            detail = 'renderer_nspid'
+            assert len(ns)>1
+            detail = 'renderer_namespace'
+            assert all(a>0 and b>0 and a!=b for a,b in zip(spaces,child))
+            detail = 'renderer_ancestry'
+            for _ in range(16):
+                if parent==launcher:
+                    break
+                assert parent>1
+                assert parent not in ids
+                current = inspect(parent)
+                assert seen.get(parent,current)==current
+                seen[parent] = current
+                parent = seen[parent][0]
+            assert parent==launcher
+        return seen
 
-    parent = read_status(launcher)
-    child = read_status(pid)
-    assert limits(child) > limits(parent)
-    detail = 'renderer_nspid'
-    assert parent['NSpid'] == [str(launcher)]
-    assert child['NSpid'][0] == str(pid) and len(child['NSpid']) > 1
-    assert all(x.isdecimal() and int(x) > 0 for x in child['NSpid'])
-    detail = 'renderer_namespace'
-    assert all(a > 0 and b > 0 and a != b for a, b in zip(namespaces(launcher), namespaces(pid)))
-    for _ in range(16):
-        detail = 'renderer_ancestry'
-        ppid, = child['PPid']
-        if ppid == str(launcher):
-            return
-        assert ppid.isdecimal() and int(ppid) > 1
-        child = read_status(int(ppid))
-    raise AssertionError('Unrelated renderer')
+    detail = 'renderer_count'
+    # Keep every process pinned across both reads and the second CDP census.
+    ids = discovery.census(control)
+    before = snapshot()
+    detail = 'renderer_count'
+    assert discovery.census(control)==ids
+    after = snapshot()
+    detail = 'renderer_identity'
+    discovery.owner()
+    assert before==after and not poll.poll(0)
 
 
-def sandbox_status(browser, process):
+def sandbox_status(browser, process, discovery):
     import re
     global detail
     checkpoint('status_page')
@@ -1003,23 +1143,11 @@ def sandbox_status(browser, process):
     wait_for(lambda: browser.js('document.title') == 'renderer-ready', seconds=5)
     assert process.poll() is None and os.getuid() == 12003
     checkpoint('renderer_scan')
-    root = Path('/proc')
-    renderers = 0
-    for entry in root.glob('[0-9]*'):
-        detail = 'renderer_cmd'
-        cmd = (entry/'cmdline').read_bytes().split(b'\0')
-        if b'--type=renderer' not in cmd:
-            continue
-        detail = 'renderer_flags'
-        assert not any(x.startswith((b'--no-sandbox', b'--disable-seccomp-filter-sandbox',
-                                     b'--disable-namespace-sandbox')) for x in cmd)
-        renderer_proof(root, int(entry.name), process.pid)
-        detail = 'renderer_identity'
-        assert (entry/'cmdline').read_bytes().split(b'\0') == cmd
-        renderers += 1
-    detail = 'renderer_count'
-    assert renderers and process.poll() is None
-
+    import contextlib
+    with contextlib.ExitStack() as stack:
+        control = discovery.target()
+        stack.callback(control.ws.close)
+        prove(discovery,control,stack)
 
 
 def render():
@@ -1059,17 +1187,17 @@ def render():
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
             env=dict(os.environ))
         checkpoint('cdp_wait')
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        targets = wait_for(lambda: json.load(opener.open(f'http://127.0.0.1:{chrome_port}/json', timeout=2)))
+        discovery = Discovery(process,chrome_port)
+        wait_for(lambda: discovery.owner() or True)
         checkpoint('cdp_connect')
-        browser = Browser(next(t['webSocketDebuggerUrl'] for t in targets if t['type']=='page'))
+        browser = discovery.target('')
         browser.call('Page.enable'); browser.call('Network.enable')
         checkpoint('cdp_version')
         result['browser'] = browser.call('Browser.getVersion')['product']
 
         checkpoint('version')
         assert result['browser'].endswith('/159.0.8154.112')
-        sandbox_status(browser, process)
+        sandbox_status(browser, process, discovery)
         checkpoint('ready_send')
         channel.sendall(b'ready')
         checkpoint('ready_receive')
@@ -1115,7 +1243,7 @@ def render():
             png = base64.b64decode(browser.call('Page.captureScreenshot', format='png')['data'],validate=True)
             assert png.startswith(b'\x89PNG\r\n\x1a\n')
 
-        paired_matrix(browser, opener, chrome_port, url, lifecycle, result, final_observations)
+        paired_matrix(browser, discovery, url, lifecycle, result, final_observations)
         assert browser.network_valid
         result['cases']['no_CDN_or_browser_upstream'] = 'PASS'
         assert sequence == len(ACTIONS) and result['cases'] == dict.fromkeys(CASES,'PASS')
