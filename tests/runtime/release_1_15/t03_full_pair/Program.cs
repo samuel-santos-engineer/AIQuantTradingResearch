@@ -360,22 +360,64 @@ internal static class Program
                 await Error(ctx, 415, "UNSUPPORTED_MEDIA_TYPE");
                 return;
             }
-            using var doc = await JsonDocument.ParseAsync(request.Body, new JsonDocumentOptions { MaxDepth = 8 }, deadline.Token);
+            using var doc = await JsonDocument.ParseAsync(request.Body,
+                new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false }, deadline.Token);
             var root = doc.RootElement;
             Exact(root, "schemaVersion", "instrument", "requestEpoch", "knownIdentity");
-            Require(Regex.IsMatch(root.GetProperty("schemaVersion").GetString() ?? "", @"\A1\.(?:0|[1-9][0-9]?)\z"));
-            symbol = root.GetProperty("instrument").GetString()!;
-            epoch = root.GetProperty("requestEpoch").GetString()!;
-            Require(Symbols.Contains(symbol) && Counter(epoch));
+            // Envelope errors precede semantic checks, including duplicate keys in knownIdentity.
+            static void Envelope(JsonElement value)
+            {
+                if (value.ValueKind == JsonValueKind.Object)
+                {
+                    int count = 0;
+                    foreach (var item in value.EnumerateObject())
+                    {
+                        Require(++count <= 32 && Utf8.GetByteCount(item.Name) <= 64);
+                        Envelope(item.Value);
+                    }
+                }
+                else if (value.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in value.EnumerateArray()) Envelope(item);
+                }
+                else if (value.ValueKind == JsonValueKind.String)
+                    Require(Utf8.GetByteCount(value.GetString()!) <= 256);
+            }
+            Envelope(root);
+            static string Text(JsonElement obj, string name) => obj.GetProperty(name).GetString() ?? throw new JsonException();
+            if (!Regex.IsMatch(Text(root, "schemaVersion"), @"\A1\.(?:0|[1-9][0-9]?)\z"))
+            {
+                await Error(ctx, 422, "UNSUPPORTED_SCHEMA");
+                return;
+            }
+            symbol = Text(root, "instrument");
+            if (!Symbols.Contains(symbol))
+            {
+                await Error(ctx, 422, "UNSUPPORTED_INSTRUMENT");
+                return;
+            }
+            epoch = Text(root, "requestEpoch");
+            if (!Counter(epoch))
+            {
+                await Error(ctx, 422, "INVALID_EPOCH");
+                return;
+            }
             known = root.GetProperty("knownIdentity").Clone();
             if (known.ValueKind != JsonValueKind.Null)
             {
-                Exact(known, "generation", "version", "displayDate", "transformEpoch");
-                Require(Uuid(known.GetProperty("generation").GetString()!) &&
-                    DateOnly.TryParseExact(known.GetProperty("displayDate").GetString(), "yyyy-MM-dd", Inv, DateTimeStyles.None, out _));
-                foreach (var field in new[] { "version", "transformEpoch" })
-                    Require(Counter(known.GetProperty(field).GetString()!));
-                Require(known.GetProperty("transformEpoch").GetString() != "0");
+                try
+                {
+                    Exact(known, "generation", "version", "displayDate", "transformEpoch");
+                    var transform = Text(known, "transformEpoch");
+                    Require(Uuid(Text(known, "generation")) && Counter(Text(known, "version")) &&
+                        DateOnly.TryParseExact(Text(known, "displayDate"), "yyyy-MM-dd", Inv, DateTimeStyles.None, out var date) &&
+                        date.Year is >= 2000 and <= 2099 && Counter(transform) && transform != "0");
+                }
+                catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or JsonException)
+                {
+                    await Error(ctx, 422, "INVALID_IDENTITY");
+                    return;
+                }
             }
         }
         catch (Exception e) when (e is InvalidDataException or InvalidOperationException or JsonException)
