@@ -441,10 +441,10 @@ internal static class Program
         // PR_SET_DUMPABLE=0 prevents a same-UID process reading the original
         // environment via procfs after deletion. This grants no capabilities.
         Check(Prctl(4, 0, 0, 0, 0) == 0 && Prctl(3, 0, 0, 0, 0) == 0);
-        const string name = "AIQ_T03_F1_ADMISSION";
-        string value = Environment.GetEnvironmentVariable(name) ?? throw new InvalidDataException();
-        Environment.SetEnvironmentVariable(name, null);
-        Check(Environment.GetEnvironmentVariable(name) == null);
+        const string AdmissionVariable = "AIQ_T03_F1_ADMISSION";
+        string value = Environment.GetEnvironmentVariable(AdmissionVariable) ?? throw new InvalidDataException();
+        Environment.SetEnvironmentVariable(AdmissionVariable, null);
+        Check(Environment.GetEnvironmentVariable(AdmissionVariable) == null);
         return Fields(value, 11);
     }
 

@@ -19,13 +19,18 @@ def require(condition):
         raise ValueError('unverified')
 
 
-def challenge(hello, frame, consumed):
+def challenge(hello, frame, tickets, challenges):
     """The independent controller must atomically enforce single use across restarts."""
+    request = hello.decode('ascii').split(' ')
+    require(len(request) == 8 and request[0] == 'T03F1/1')
+    ticket = request[1]
+    require(re.fullmatch('[A-F0-9]{64}', ticket) and int(ticket, 16))
     fields = frame.split(' ')
     require(len(frame) <= 1024 and len(fields) == len(set(fields)) == 10)
     require(all(re.fullmatch('[A-F0-9]{64}', x) and int(x, 16) for x in fields))
-    require(fields[0] == digest(hello) and fields[1] not in consumed)
-    consumed.add(fields[1])
+    require(fields[0] == digest(hello) and ticket not in tickets and fields[1] not in challenges)
+    tickets.add(ticket)
+    challenges.add(fields[1])
     return fields
 
 
@@ -82,15 +87,34 @@ class Protocol(unittest.TestCase):
         self.assertEqual(2 + 6 + 4 + 2*(2*11+2) + 2*2, 64)
 
     def test_challenge_binding(self):
-        hello = b'inert-session'
-        values = [digest(hello)] + [digest(bytes([i])) for i in range(9)]
-        frame = ' '.join(values)
-        used = set()
-        self.assertEqual(challenge(hello, frame, used), values)
-        for request, reply in [(hello, frame), (b'other', frame), (hello, frame[:-1]),
-                               (hello, frame.replace(values[4], values[3])), (hello, frame+' extra')]:
+        first, second = digest(b'ticket A'), digest(b'ticket B')
+        tickets, challenges = set(), set()
+
+        def exchange(ticket, process, nonce):
+            hello = f'T03F1/1 {ticket} {digest(process)} 123 456 ' + ' '.join([digest(b'image')] * 3)
+            request = hello.encode('ascii')
+            values = [digest(request), digest(nonce)] + [digest(bytes([i])) for i in range(8)]
+            return request, ' '.join(values)
+
+        hello, frame = exchange(first, b'process A', b'challenge A')
+        self.assertEqual(challenge(hello, frame, tickets, challenges), frame.split())
+        with self.assertRaises(ValueError):
+            challenge(hello, frame, tickets, challenges)
+        # New process nonce, matching echo and fresh controller challenge cannot redeem A again.
+        with self.assertRaises(ValueError):
+            challenge(*exchange(first, b'process B', b'challenge B'), tickets, challenges)
+        with self.assertRaises(ValueError):
+            challenge(*exchange(second, b'process B', b'challenge A'), tickets, challenges)
+        self.assertEqual(tickets, {first})
+        self.assertEqual(challenges, {digest(b'challenge A')})
+        other, reply = exchange(second, b'process B', b'challenge B')
+        fields = reply.split()
+        for invalid in [frame, reply[:-1], reply.replace(fields[4], fields[3]), reply+' extra']:
             with self.assertRaises(ValueError):
-                challenge(request, reply, used if request == hello and reply == frame else set())
+                challenge(other, invalid, set(), set())
+        self.assertEqual(challenge(other, reply, tickets, challenges), fields)
+        self.assertEqual(tickets, {first, second})
+        self.assertEqual(challenges, {digest(b'challenge A'), digest(b'challenge B')})
 
     def test_independent_pins_and_expiration(self):
         payload = b'inert'
