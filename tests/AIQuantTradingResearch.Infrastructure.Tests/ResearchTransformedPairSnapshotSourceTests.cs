@@ -355,15 +355,139 @@ public sealed class ResearchTransformedPairSnapshotSourceTests
     {
         using var f = new Fixture();
         var pair = f.Capture().Pair;
-        foreach (string key in ResearchSnapshotJson.Collections)
+        JsonObject Original() => JsonNode.Parse(pair.Bitcoin)!.AsObject();
+
+        // Each control gets its own coherent grant, including both projection floors.
+        void Check(JsonObject root, bool accept = false)
         {
-            var root = JsonNode.Parse(pair.Bitcoin)!.AsObject();
-            root[key]!.AsArray().Add(new JsonObject { ["extra"] = true });
             var btc = root.ToJsonString();
             var (approval, manifest) = ExpectedManifest(btc, pair.Ether, null);
             var floor = new Exporter.Predecessor(1, approval.ExpectedManifestSha256, Floor(btc), Floor(pair.Ether));
             var reader = new Reader(new Trust(new Reader.Head(approval, floor)), f.Time);
-            Assert.Throws<ResearchSnapshotException>(() => reader.Activate(manifest, btc, pair.Ether));
+            void Activate() => reader.Activate(manifest, btc, pair.Ether);
+            if (accept) Activate();
+            else Assert.Throws<ResearchSnapshotException>(Activate);
         }
+
+        foreach (string key in ResearchSnapshotJson.Collections)
+        {
+            var root = Original();
+            root[key]!.AsArray().Add(new JsonObject { ["extra"] = true });
+            Check(root);
+        }
+
+        const string price = "4000000000.000000000000";
+        const string excessive = "4000000000.000000000001";
+        const string zero = "0.000000000000";
+        const string one = "1.000000000000";
+        const string wide = "1000000000000000000000000.000000000000";
+        var limits = Original();
+        var candle = limits["candles"]![0]!;
+        candle["high"] = price;
+        candle["volume"] = "1000000000000.000000000000";
+        Check(limits, true);
+        candle["high"] = excessive;
+        Check(limits);
+        candle["high"] = price;
+        foreach (string volume in new[] { "1000000000000.000000000001", "1000000000001.000000000000", "-" + one })
+        {
+            candle["volume"] = volume;
+            Check(limits);
+        }
+        candle["volume"] = zero;
+        limits["status"]!["lastCommitAt"] = "2000-01-01T00:00:00.000000Z";
+        Check(limits, true);
+        limits["status"]!["lastCommitAt"] = "1999-12-31T23:59:59.999999Z";
+        Check(limits);
+
+        var early = Original();
+        early["analytics"]![0]!["sma20"] = one;
+        Check(early);
+        var first = new Dictionary<string, int>
+        {
+            ["sma20"] = 20, ["ema20"] = 20, ["bollingerLower"] = 20, ["bollingerMiddle"] = 20,
+            ["bollingerUpper"] = 20, ["rsi14"] = 15, ["macd"] = 26, ["macdSignal"] = 34,
+            ["macdHistogram"] = 34, ["atr14"] = 14, ["normalizedAtr14"] = 14, ["bollingerWidth"] = 20,
+            ["emaSlope5"] = 25
+        };
+        foreach (var (field, position) in first)
+        {
+            var root = Original();
+            root["events"] = new JsonArray();
+            var row = root["analytics"]![0]!;
+            var bar = root["candles"]![0]!;
+            bar["segmentIndex"] = (position - 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            row[field] = one;
+            Check(root);
+            bar["segmentIndex"] = position.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            bool large = field is "normalizedAtr14" or "bollingerWidth" or "emaSlope5";
+            string maximum = field == "rsi14" ? "100.000000000000" : large ? wide : price;
+            row[field] = maximum;
+            Check(root, true);
+            row[field] = maximum[..^1] + "1";
+            Check(root);
+            row[field] = "-" + one;
+            Check(root, field is not ("rsi14" or "atr14" or "normalizedAtr14" or "bollingerWidth"));
+        }
+
+        // The third isolated candle starts C. Relabel every reference to make A,B,A.
+        ResearchTestDirectory.Commit(f.Store, new([ResearchTestDirectory.Candle(4)]));
+        var repeated = JsonNode.Parse(f.Reference("BTC/USD"))!.AsObject();
+        Check(repeated, true);
+        var bars = repeated["candles"]!;
+        string a = bars[0]!["segment"]!.GetValue<string>();
+        string c = bars[2]!["segment"]!.GetValue<string>();
+        Assert.NotEqual(a, c);
+        Check(JsonNode.Parse(repeated.ToJsonString().Replace(c, a, StringComparison.Ordinal))!.AsObject());
+
+        // Two consecutive retained valid rows, Neutral then Bullish.
+        var history = Original();
+        var segment = history["candles"]![0]!["segment"]!.GetValue<string>();
+        string[] times = ["2026-10-01T00:01:00Z", "2026-10-01T00:02:00Z"];
+        for (int i = 0; i < 2; i++)
+        {
+            var bar = history["candles"]![i]!;
+            var indicators = history["analytics"]![i]!;
+            var cl = history["classifications"]![i]!;
+            bar["time"] = times[i];
+            bar["segment"] = segment;
+            bar["segmentIndex"] = i == 0 ? "401" : "402";
+            indicators["time"] = times[i];
+            foreach (string field in first.Keys) indicators[field] = one;
+            cl["time"] = times[i];
+            cl["segment"] = segment;
+            cl["validity"] = "Valid";
+            cl["trendScore"] = i == 0 ? 0 : 2;
+            cl["trend"] = i == 0 ? "Neutral" : "Bullish";
+            cl["regime"] = "Trending";
+        }
+        history["researchUnavailableIntervals"] = new JsonArray();
+        history["marketDataGapIntervals"] = new JsonArray();
+        var status = history["status"]!;
+        status["research"] = "Ready";
+        status["classificationValidity"] = "Valid";
+        status["researchAsOfCandleAt"] = times[1];
+        JsonObject Transition(int i, string? prior) => new()
+        {
+            ["time"] = times[i], ["segment"] = segment, ["type"] = "TrendTransition",
+            ["previousTrend"] = prior, ["trend"] = i == 0 ? "Neutral" : "Bullish", ["regime"] = "Trending"
+        };
+        var initial = Transition(0, null);
+        var change = Transition(1, "Neutral");
+        history["events"] = new JsonArray(initial, change);
+        Check(history, true);
+        foreach (string? wrong in new string?[] { null, "Bullish", "Bearish" })
+        {
+            change["previousTrend"] = wrong;
+            Check(history);
+        }
+        change["previousTrend"] = "Neutral";
+        initial["previousTrend"] = "Bearish";
+        Check(history);
+        history["candles"]![0]!["segmentIndex"] = "402";
+        history["candles"]![1]!["segmentIndex"] = "403";
+        Check(history, true);
+        initial["previousTrend"] = null;
+        Check(history);
     }
 }

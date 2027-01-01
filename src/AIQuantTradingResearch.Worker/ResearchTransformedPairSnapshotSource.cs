@@ -210,7 +210,7 @@ public sealed class ResearchTransformedPairSnapshotSource
     {
         var time = DateTimeOffset.ParseExact(value!, minute ? "yyyy-MM-dd'T'HH:mm:ss'Z'" : "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'",
             Inv, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
-        Require((minute ? Minute(time) : Observation(time)) == value);
+        Require(time.Year is >= 2000 and <= 2099 && (minute ? Minute(time) : Observation(time)) == value);
         return time;
     }
 
@@ -240,6 +240,29 @@ public sealed class ResearchTransformedPairSnapshotSource
         return new(root.Clone(), floor, bytes.Length, last);
     }
 
+    private static readonly System.Numerics.BigInteger PriceLimit = Units("4000000000.000000000000");
+    private static readonly System.Numerics.BigInteger VolumeLimit = Units("1000000000000.000000000000");
+
+    private static void ValidateIndicator(string name, string value, long index)
+    {
+        int first = name switch
+        {
+            "atr14" or "normalizedAtr14" => 14,
+            "rsi14" => 15,
+            "sma20" or "ema20" or "bollingerLower" or "bollingerMiddle" or "bollingerUpper" or "bollingerWidth" => 20,
+            "emaSlope5" => 25,
+            "macd" => 26,
+            "macdSignal" or "macdHistogram" => 34,
+            _ => throw new ResearchSnapshotException("DATA_UNAVAILABLE")
+        };
+        Require(index >= first);
+        var units = Units(value); // Canonical fixed-point and absolute 10^24 ceiling.
+        if (name is "rsi14" or "atr14" or "normalizedAtr14" or "bollingerWidth") Require(units >= 0);
+        if (name == "rsi14") Require(units <= 100000000000000L);
+        else if (name is not ("normalizedAtr14" or "bollingerWidth" or "emaSlope5"))
+            Require(System.Numerics.BigInteger.Abs(units) <= PriceLimit);
+    }
+
     private static DateTimeOffset ValidateRows(JsonElement root, JsonElement status)
     {
         var candles = root.GetProperty("candles");
@@ -253,6 +276,8 @@ public sealed class ResearchTransformedPairSnapshotSource
         bool pending = events.MoveNext();
         DateTimeOffset last = default;
         string? segment = null, asOf = null;
+        var segments = new HashSet<string>(StringComparer.Ordinal);
+        string? previousValid = null;
         long index = 0;
         bool valid = false;
         for (int i = 0; i < count; i++)
@@ -276,16 +301,24 @@ public sealed class ResearchTransformedPairSnapshotSource
                 Require(next == segment ? instant == last.AddMinutes(1) && position == index + 1 : position == 1);
                 if (instant > last.AddMinutes(1)) gaps.Add((last.AddMinutes(1), instant));
             }
+            if (next != segment)
+            {
+                Require(segments.Add(next!));
+                previousValid = null;
+            }
             (last, segment, index) = (instant, next, position);
             var prices = new[] { "open", "high", "low", "close" }.Select(k => Units(Get(candle, k)!)).ToArray();
-            Require(prices.Min() > 0 && prices.Min() == prices[2] && prices.Max() == prices[1]);
-            if (Get(candle, "volume") is { } volume) Require(Units(volume) >= 0);
+            Require(prices.Min() > 0 && prices.Min() == prices[2] && prices.Max() == prices[1] && prices[1] <= PriceLimit);
+            if (Get(candle, "volume") is { } volume)
+            {
+                var quantity = Units(volume);
+                Require(quantity >= 0 && quantity <= VolumeLimit);
+            }
             valid = Get(classification, "validity") == "Valid";
             foreach (var field in analysis.EnumerateObject().Skip(1))
             {
                 if (field.Value.GetString() is not { } value) { Require(!valid); continue; }
-                var units = Units(value);
-                if (field.Name == "rsi14") Require(units >= 0 && units <= 100000000000000L);
+                ValidateIndicator(field.Name, value, index);
             }
             var score = classification.GetProperty("trendScore");
             var trend = Get(classification, "trend");
@@ -315,11 +348,18 @@ public sealed class ResearchTransformedPairSnapshotSource
                     Require(index == 1 && Get(item, "previousTrend") is null &&
                         Get(item, "trend") is null && Get(item, "regime") is null);
                 else
+                {
+                    var prior = Get(item, "previousTrend");
                     Require(valid && Get(item, "type") == "TrendTransition" &&
-                        Get(item, "previousTrend") is null or "Bullish" or "Bearish" or "Neutral" &&
+                        prior is null or "Bullish" or "Bearish" or "Neutral" && prior != trend &&
                         Get(item, "trend") == trend && Get(item, "regime") == regime);
+                    // A retained window can start after the first valid classification.
+                    Require(previousValid is not null ? prior == previousValid :
+                        index == 401 ? prior is null : prior is not null);
+                }
                 pending = events.MoveNext();
             }
+            if (valid) previousValid = trend;
         }
         Require(!pending && Get(status, "researchAsOfCandleAt") == asOf &&
             Get(status, "classificationValidity") == (valid ? "Valid" : "Unavailable") &&
