@@ -41,9 +41,24 @@ public static class ResearchSnapshotEndpoint
     public static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null) =>
         Create(source, apiKey, certificate, port, listenAddress, transport, StorageQualification.NotObserved);
 
+    public static WebApplication CreateTransformed(ResearchTransformedPairSnapshotSource source, string apiKey,
+        X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return CreateHandler(source.Read, apiKey, certificate, port, listenAddress, transport,
+            StorageQualification.NotObserved, null, null);
+    }
+
     private static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate,
         int port, IPAddress? listenAddress, ResearchSnapshotTransport? transport, StorageQualification storageQualification,
-        string? storageRejectionReason = null, ResearchStorageBoundary.PropagationObservation? propagation = null)
+        string? storageRejectionReason = null, ResearchStorageBoundary.PropagationObservation? propagation = null) =>
+        CreateHandler(source is null ? null : source.Read, apiKey, certificate, port, listenAddress, transport,
+            storageQualification, storageRejectionReason, propagation);
+
+    private static WebApplication CreateHandler(Func<ResearchSnapshotRequest, CancellationToken, byte[]>? read,
+        string apiKey, X509Certificate2? certificate, int port, IPAddress? listenAddress,
+        ResearchSnapshotTransport? transport, StorageQualification storageQualification,
+        string? storageRejectionReason, ResearchStorageBoundary.PropagationObservation? propagation)
     {
         var platformHttp = transport?.PlatformHttp == true;
         if (platformHttp && !IPAddress.Any.Equals(listenAddress)) throw new ArgumentException("Research configuration unavailable.");
@@ -95,7 +110,7 @@ public static class ResearchSnapshotEndpoint
                 parsed = requestDto.Snapshot;
                 if (requestDto.Challenge is { } challenge)
                 {
-                    await WriteDiagnostic(context, parsed, challenge, storageQualification, source is not null,
+                    await WriteDiagnostic(context, parsed, challenge, storageQualification, read is not null,
                         storageRejectionReason, propagation, deadline.Token);
                     return;
                 }
@@ -104,7 +119,7 @@ public static class ResearchSnapshotEndpoint
                     await Error(context, 503, "STORAGE_UNAVAILABLE", context.RequestAborted, parsed, storageRejectionReason);
                     return;
                 }
-                var response = source?.Read(parsed, deadline.Token) ?? throw new ResearchSnapshotException("DATASET_NOT_READY");
+                var response = read?.Invoke(parsed, deadline.Token) ?? throw new ResearchSnapshotException("DATASET_NOT_READY");
                 deadline.Token.ThrowIfCancellationRequested();
                 context.Response.ContentType = "application/json; charset=utf-8"; context.Response.ContentLength = response.Length;
                 await context.Response.Body.WriteAsync(response, deadline.Token);
