@@ -12,6 +12,10 @@ using AIQuantTradingResearch.Application.Visualization;
 using AIQuantTradingResearch.Worker;
 using Microsoft.Extensions.DependencyInjection;
 
+// Reserve this option family before any initializer, writable API or generic host.
+if (args.Any(ResearchTransformedPairStartup.SelectsMode))
+    return await ResearchTransformedPairStartup.RunAsync(args);
+
 // Explicit bounded operator diagnostic: no database/server/provider; generic booleans only.
 if (args.Contains("--research-storage-probe", StringComparer.Ordinal))
 {
