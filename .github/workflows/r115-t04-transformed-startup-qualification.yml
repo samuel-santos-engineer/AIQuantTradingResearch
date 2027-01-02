@@ -1,0 +1,609 @@
+name: R1.15 T04 synthetic transformed startup qualification
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: r115-hosted-paired-synthetic
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.repository == 'samuel-santos-engineer/AIQuantTradingResearch' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Separate operator admission for exact reviewed integration and free entitlement.
+      # No script or checkout is evaluated as root. Only the integrated SHA and a platform boolean are consumed.
+      - name: T04 exact synthetic transformed startup Facts
+        env:
+          NATIVE_SHA: ${{ github.sha }}
+          NATIVE_PLATFORM: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64' && 'true' || 'false' }}
+        run: unused
+        shell: |-
+          /usr/bin/python3 -IBS -c "
+          import os, sys
+          sha = os.environ['NATIVE_SHA']
+          platform = os.environ['NATIVE_PLATFORM']
+          if len(sys.argv) != 3 or platform != 'true' or len(sha) != 40 or any(c not in '0123456789abcdef' for c in sha):
+              sys.exit(1)
+          # argv[1] is the literal supervisor. Never open or forward the runner script.
+          os.execve('/usr/bin/prlimit', ['/usr/bin/prlimit', '--core=1:1', '--', '/usr/bin/sudo',
+                    '-n', '--', '/usr/bin/python3', '-IBS', '-c', sys.argv[1], sha, platform],
+                    dict(PATH='/usr/bin', LC_ALL='C'))
+          " "
+          import ctypes, fcntl, hashlib, os, resource, signal, socket, struct, sys, time
+          from pathlib import Path
+
+          lib = ctypes.CDLL(None, use_errno=True)
+          clock = time.monotonic
+          unit = 1 << 20
+          base = Path('/sys/fs/cgroup/aiqr-native-r115')
+          top = Path('/media')
+          jail = top/'root'
+          roles = ('control', 'build')
+          limits = (256, 6144)
+          tasks = (32, 256)
+          owned = []
+          stores = []
+          import mmap
+          # Fork-shared cancellation byte and one immutable watchdog deadline.
+          barrier = mmap.mmap(-1,9)
+          armed = False
+          cancel = False
+          stage = 'platform'
+          work = 'admission'
+          reason = 'predicate'
+          ok = clean = witnessed = False
+          child = None
+          samples = peak = 0
+          disk = [0,0,0,0]
+          peaks = [0]*3
+          start = clock()
+          end = start+1680
+          hard = start+1790
+          phases = 'source sdk nuget loopback versions restore build test trx trx_pass'.split()
+          pin = '922d780883bc5009301bad03a34535e9f3ba2f9c277e1d6b256ca0d7873e546b'
+          sha = sys.argv[1]
+
+          def require(test):
+              if not test:
+                  raise ValueError
+
+          def stop(*args):
+              global cancel
+              barrier[0] = 1
+              cancel = True
+
+          def worker():
+              pid = os.getppid()
+              for _ in range(24):
+                  stat = Path('/proc/%d/stat' % pid).read_text()
+                  fields = stat.rsplit(') ', 1)[1].split()
+                  if stat.startswith('%d (Runner.Worker) ' % pid):
+                      age = time.clock_gettime(time.CLOCK_BOOTTIME)-int(fields[19])/os.sysconf('SC_CLK_TCK')
+                      require(0 <= age < 1200)
+                      return clock()-age
+                  pid = int(fields[1])
+                  require(pid > 1)
+              raise ValueError
+
+          def values(path):
+              return dict(row.split() for row in path.read_text().splitlines())
+
+          def put(folder, name, value):
+              text = str(value)
+              require((folder/name).write_text(text) == len(text))
+
+          def controls(folder, size, count):
+              for name, val in (('memory.max',size*unit),('memory.swap.max',0),('pids.max',count),
+                                ('cpu.max','100000 100000')):
+                  put(folder,name,val)
+                  require((folder/name).read_text().strip() == str(val))
+
+          def groups():
+              require(set('cpu memory pids'.split()) <= set((base.parent/'cgroup.subtree_control').read_text().split()))
+              base.mkdir()
+              owned.append(base)
+              controls(base,8192,sum(tasks))
+              put(base,'cgroup.subtree_control','+cpu +memory +pids')
+              for role, size, count in zip(roles,limits,tasks,strict=True):
+                  folder = base/role
+                  folder.mkdir()
+                  owned.append(folder)
+                  controls(folder,size,count)
+                  require((folder/'cgroup.kill').exists())
+              sample()
+
+          def sample():
+              global samples, peak
+              for path, size, count in zip(owned,(8192,)+limits,(sum(tasks),)+tasks,strict=True):
+                  require(int((path/'memory.max').read_text()) == size*unit)
+                  require(int((path/'memory.peak').read_text()) <= size*unit)
+                  require(int((path/'memory.swap.max').read_text()) == int((path/'memory.swap.current').read_text()) == 0)
+                  require(int((path/'pids.current').read_text()) <= int((path/'pids.max').read_text()) == count)
+                  require((path/'cpu.max').read_text().strip() == '100000 100000')
+                  index = owned.index(path)
+                  peaks[index] = max(peaks[index],int((path/'memory.peak').read_text()))
+                  events = values(path/'memory.events')
+                  require(all(events[k] == '0' for k in ('oom','oom_kill','max')))
+                  require(values(path/'pids.events')['max'] == '0')
+              peak = max(peak,int((base/'memory.peak').read_text()))
+              samples += 1
+
+          def enter(role):
+              path = base/role
+              put(path,'cgroup.procs',0)
+              require(os.getpid() in [int(v) for v in (path/'cgroup.procs').read_text().split()])
+
+          def table():
+              return [row.split() for row in Path('/proc/self/mountinfo').read_text().splitlines()]
+
+          def below():
+              return [row for row in table() if row[4] == '/media' or row[4].startswith('/media/')]
+
+          def mount(src, dest, kind, flags, opts=''):
+              require(lib.mount(os.fsencode(src),os.fsencode(dest),kind.encode(),flags,opts.encode()) == 0)
+
+          def ram(path, size, uid=0, mode='700', nodes=4096):
+              if path != top:
+                  path.mkdir()
+              mount('tmpfs',path,'tmpfs',6,'noswap,size=%dm,nr_inodes=%d,uid=%d,gid=%d,mode=%s' %
+                    (size,nodes,uid,uid,mode))
+              row, = [r for r in below() if r[4] == str(path)]
+              require(row[-3] == 'tmpfs' and 'noswap' in row[-1].split(','))
+              stores.append((path,size,nodes))
+              storage()
+
+          def storage():
+              used = [0,0,0]
+              for path,size,nodes in stores:
+                  stats = os.statvfs(path)
+                  require(0 < stats.f_bfree <= stats.f_blocks and stats.f_blocks*stats.f_frsize == size*unit)
+                  require(0 < stats.f_ffree <= stats.f_files == nodes)
+                  index = 0 if path == top/'build' else 1 if path == top/'state' else 2
+                  used[index] += (stats.f_blocks-stats.f_bfree)*stats.f_frsize
+              for index,value in enumerate(used):
+                  disk[index] = max(disk[index],value)
+              disk[3] += 1
+
+          def overlay(name,size,nodes,mode):
+              backing = top/name
+              ram(backing,size,nodes=nodes)
+              for part in ('lower','upper','work'):
+                  (backing/part).mkdir()
+              dst = jail/name
+              dst.mkdir()
+              mount('overlay',dst,'overlay',6,'lowerdir=%s/lower,upperdir=%s/upper,workdir=%s/work,index=off' %
+                    (backing,backing,backing))
+              row, = [r for r in below() if r[4] == str(dst)]
+              require(row[-3] == 'overlay' and row[3] == '/' and 'rw' in row[5].split(','))
+              os.chown(dst,1654,1654)
+              dst.chmod(mode)
+
+          def bind(name, device=False):
+              src = Path('/')/name
+              dst = jail/name
+              if src.is_dir():
+                  dst.mkdir(parents=True,exist_ok=True)
+              else:
+                  dst.parent.mkdir(parents=True,exist_ok=True)
+                  dst.touch()
+              mount(src,dst,'',4096)
+              mount('',dst,'',4096|32|3|(0 if device else 4))
+
+          def filesystem():
+              notify('scratch')
+              ram(top,16)
+              jail.mkdir(mode=0o755)
+              notify('libraries')
+              for item in ('usr/lib','usr/lib64','usr/bin/python3.12','usr/share/zoneinfo','etc/ssl/certs/ca-certificates.crt'):
+                  bind(item)
+              for item in ('lib','lib64','bin'):
+                  (jail/item).symlink_to('usr/'+item)
+              for item in ('null','zero','random','urandom'):
+                  bind('dev/'+item,True)
+              for item in ('proc','tmp'):
+                  (jail/item).mkdir()
+              nl = chr(10)
+              (jail/'etc/hosts').write_text('127.0.0.1 localhost'+nl)
+              (jail/'etc/nsswitch.conf').write_text('hosts: files dns'+nl)
+              (jail/'etc/resolv.conf').write_bytes(Path('/etc/resolv.conf').read_bytes())
+              (jail/'etc/passwd').write_text('test:x:1654:1654:test:/prep:/bin/false'+nl)
+              notify('build_overlay')
+              overlay('build',4096,131072,0o755)
+              notify('state_overlay')
+              overlay('state',64,1024,0o700)
+              notify('role_limits')
+              ram(jail/'prep',512,1654)
+              require(sum(size for _,size,_ in stores) <= 4096+64+1024)
+
+          # Only unprivileged children evaluate the adapter. Never interpolate a runner script.
+          loader = '''
+          import hashlib, sys, urllib.request
+          path = '/build/adapter.py'
+          role, digest, rev = sys.argv[1:]
+          if role == 'acquire':
+              url = 'https://raw.githubusercontent.com/samuel-santos-engineer/AIQuantTradingResearch/'+rev+'/tests/runtime/release_1_15/r115_t04_transformed_startup_qualification.py'
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self,*args):
+                      raise ValueError
+              with urllib.request.build_opener(NoRedirect()).open(url,timeout=30) as response:
+                  assert response.geturl() == url
+                  body = response.read(65537)
+              with open(path,'xb') as output:
+                  output.write(body)
+          with open(path,'rb') as source:
+              body = source.read(65537)
+          assert __debug__ and len(body) <= 65536 and hashlib.sha256(body).hexdigest() == digest
+          exec(compile(body,path,'exec'))
+          '''
+
+          def active():
+              require(armed and not cancel and not barrier[0] and clock() < end)
+
+          def grant():
+              global armed,end
+              require(not armed and not cancel and not barrier[0] and clock() < start+1200)
+              sample()
+              now = clock()
+              require(not cancel and not barrier[0] and now < start+1200)
+              end = min(start+1680,now+480)
+              barrier[1:] = struct.pack('!d',end)
+              armed = True
+              active()
+              require(clock() < start+1200 and not barrier[0])
+              receiver.sendall(b'launch:'+barrier[1:])
+              # Exactly one packet followed by EOF. Forward telemetry remains open.
+              receiver.shutdown(socket.SHUT_WR)
+
+          def await_grant():
+              global armed,end
+              require(not armed and not cancel and not barrier[0])
+              requested = clock()
+              require(requested < start+1200)
+              notify('runtime')
+              packet = sender.recv(64)
+              require(packet == b'launch:'+barrier[1:] and sender.recv(64) == b'')
+              deadline, = struct.unpack('!d',barrier[1:])
+              now = clock()
+              require(requested <= now < start+1200 and now < deadline <= min(start+1680,now+480))
+              end = deadline
+              armed = True
+              active()
+
+          def launch(role, output):
+              require(role in ('acquire','qualify'))
+              if role == 'qualify':
+                  active()
+              pid = os.fork()
+              if pid:
+                  return pid
+              try:
+                  enter('build')
+                  home = '/prep'
+                  uid = 1654
+                  os.chroot(jail)
+                  os.chdir(home)
+                  require(lib.prctl(38,1,0,0,0) == 0)
+                  os.setgroups([])
+                  os.setresgid(uid,uid,uid)
+                  os.setresuid(uid,uid,uid)
+                  require(os.getresuid() == (uid,)*3 and os.getresgid() == (uid,)*3 and not os.getgroups())
+                  os.umask(0o077)
+                  env = dict(PATH='/usr/bin',HOME=home,TMPDIR=home,LC_ALL='C.UTF-8',TZ='UTC',
+                             PYTHONDONTWRITEBYTECODE='1',OPENBLAS_NUM_THREADS='1',
+                             SSL_CERT_FILE='/etc/ssl/certs/ca-certificates.crt')
+                  binary = '/usr/bin/python3.12'
+                  with open('/dev/null','r+b',buffering=0) as null:
+                      os.dup2(null.fileno(),0)
+                      os.dup2(null.fileno(),2)
+                  os.dup2(output,1)
+                  os.closerange(3,1048576)
+                  if role == 'qualify':
+                      active()
+                  os.execve(binary,[binary,'-IB','-c',loader,role,pin,sha],env)
+              except BaseException:
+                  os._exit(126)
+
+          def batch(role, expected):
+              rd,wr = os.pipe()
+              os.set_blocking(rd,False)
+              pending = dict()
+              pending[launch(role,wr)] = role
+              os.close(wr)
+              buffer = b''
+              while True:
+                  storage()
+                  try:
+                      data = os.read(rd,256)
+                  except BlockingIOError:
+                      data = None
+                  if data:
+                      buffer += data
+                      require(len(buffer) <= 512)
+                      while bytes([10]) in buffer:
+                          token,buffer = buffer.split(bytes([10]),1)
+                          require(expected and token.decode() == expected.pop(0))
+                          notify(token.decode())
+                  for pid in list(pending):
+                      done,status = os.waitpid(pid,os.WNOHANG)
+                      if done:
+                          if status:
+                              notify(pending[pid]+'_exit')
+                              raise ValueError
+                          del pending[pid]
+                  if not pending and data == b'':
+                      break
+                  time.sleep(.1)
+              os.close(rd)
+              require(not buffer and not expected)
+              while True:
+                  try:
+                      pid,status = os.waitpid(-1,os.WNOHANG)
+                      require(pid and not status)
+                  except ChildProcessError:
+                      return
+
+          def inner():
+              require(os.getpid() == 1)
+              notify('filesystem')
+              filesystem()
+              notify('adapter')
+              batch('acquire',phases[:3])
+              notify('network')
+              os.unshare(os.CLONE_NEWNET)
+              with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+                  fcntl.ioctl(sock,0x8914,struct.pack('16sH22x',b'lo',1))
+              require([name for _,name in socket.if_nameindex()] == ['lo'])
+              (jail/'etc/resolv.conf').write_text('')
+              (jail/'etc/nsswitch.conf').write_text('hosts: files'+chr(10))
+              notify('pid_view')
+              mount('proc',jail/'proc','proc',15)
+              require((jail/'proc/1/status').read_text().startswith('Name:'))
+              require(os.statvfs(jail/'proc').f_flag & os.ST_RDONLY)
+              for entry in below():
+                  flags = entry[5].split(',')
+                  require('nosuid' in flags)
+                  if entry[4].startswith(str(jail)+'/usr/'):
+                      require('ro' in flags and 'nodev' in flags)
+              notify('offline')
+              await_grant()
+              batch('qualify',phases[3:])
+              notify('seal')
+              mount('',jail/'prep','',4096|32|7)
+              require(os.statvfs(jail/'prep').f_flag & os.ST_RDONLY)
+              mount('',jail/'build','',4096|32|7)
+              require(os.statvfs(jail/'build').f_flag & os.ST_RDONLY)
+              require((jail/'state').stat().st_mode & 0o777 == 0o700)
+              storage()
+              notify('disk:%d:%d:%d:%d' % tuple(disk))
+              active()
+              notify('test_complete')
+
+          def notify(token):
+              sender.sendall(token.encode())
+
+          def supervisor():
+              enter('control')
+              os.unshare(os.CLONE_NEWNS|os.CLONE_NEWIPC|os.CLONE_NEWPID)
+              mount('','/','',16384|262144)
+              require(not below() and all(not r[6:r.index('-')] for r in table()))
+              pid = os.fork()
+              if not pid:
+                  try:
+                      inner()
+                      os._exit(0)
+                  except BaseException:
+                      os._exit(1)
+              # PID 1 death reaps the entire private pid namespace. This parent shares
+              # the private mount namespace, with no inherited workload file handles.
+              while True:
+                  done,status = os.waitpid(pid,os.WNOHANG)
+                  if done:
+                      break
+                  if cancel:
+                      os.kill(pid,signal.SIGKILL)
+                  time.sleep(.1)
+              notify('teardown')
+              for role in roles[1:]:
+                  require(values(base/role/'cgroup.events')['populated'] == '0')
+              rows = below()
+              require(all(not r[6:r.index('-')] for r in rows))
+              for row in sorted(rows,key=lambda r:r[4].count('/'),reverse=True):
+                  require(lib.umount2(row[4].encode(),0) == 0)
+              require(not below() and not cancel)
+              notify('unmounted')
+              os._exit(0 if status == 0 else 1)
+
+          def signature():
+              return sorted((row[:6],row[6:row.index('-')]) for row in table())
+
+          tearing_down = invalid = False
+          receiver = None
+
+          def evidence(data):
+              global tearing_down,witnessed
+              if data == b'teardown':
+                  require(not tearing_down)
+                  tearing_down = True
+              else:
+                  require(data == b'unmounted' and tearing_down and not witnessed)
+                  witnessed = True
+
+          def shutdown_drain():
+              # No launch or completion callbacks after the watchdog stops.
+              global invalid
+              for _ in range(128):
+                  if clock() >= hard:
+                      break
+                  try:
+                      data = receiver.recv(64)
+                  except OSError:
+                      break
+                  if not data:
+                      return
+                  try:
+                      evidence(data)
+                  except ValueError:
+                      invalid = True
+              invalid = True
+
+          def drain():
+              global invalid
+              try:
+                  active_drain()
+              except BaseException:
+                  invalid = True
+                  raise
+
+          def active_drain():
+              global stage,work,witnessed,end,complete
+              while True:
+                  try:
+                      data = receiver.recv(64)
+                  except BlockingIOError:
+                      return
+                  if not data:
+                      return
+                  if data in (b'teardown',b'unmounted'):
+                      evidence(data)
+                      if data == b'teardown' and not stage.endswith('_exit'):
+                          stage = 'teardown'
+                      continue
+                  require(not tearing_down)
+                  label = data.decode()
+                  if label.startswith('disk:'):
+                      stats = list(map(int,label.split(':')[1:]))
+                      require(len(stats) == 4 and 1 < stats[3] < 100000 and not disk[3])
+                      for count,cap in zip(stats[:3],(4096,64,1024),strict=True):
+                          require(0 < count <= cap*unit)
+                      disk[:] = stats
+                  elif label == 'runtime':
+                      work = label
+                      grant()
+                  elif label == 'test_complete':
+                      active()
+                      require(not complete)
+                      complete = True
+                      stage = label
+                  else:
+                      require(label in phases or label in ('scratch','libraries','build_overlay','state_overlay','role_limits','pid_view',
+                              'filesystem','adapter','network','offline','seal',
+                              'acquire_exit','qualify_exit'))
+                      if label.endswith('_exit'):
+                          stage = label
+                      else:
+                          stage = work = label
+
+          def collect():
+              global child,ok
+              pid,status = os.waitpid(child,os.WNOHANG)
+              if pid:
+                  child = None
+                  drain()
+                  ok = status == 0 and complete
+                  return True
+              return False
+
+          def cleanup():
+              global clean,child
+              removed = True
+              if child:
+                  barrier[0] = 1
+                  try:
+                      os.kill(child,signal.SIGTERM)
+                      forced = False
+                      while clock() < hard-1:
+                          if os.waitpid(child,os.WNOHANG)[0]:
+                              child = None
+                              break
+                          if not forced and clock() >= hard-3:
+                              forced = True
+                              put(base,'cgroup.kill',1)
+                          time.sleep(.1)
+                  except OSError:
+                      removed = False
+              if receiver is not None:
+                  try:
+                      shutdown_drain()
+                  except BaseException:
+                      removed = False
+              counters = False
+              if len(owned) == 3 and clock() < hard:
+                  try:
+                      sample()
+                      counters = True
+                  except BaseException:
+                      pass
+              for folder in reversed(owned):
+                  if clock() >= hard:
+                      return
+                  try:
+                      require(values(folder/'cgroup.events')['populated'] == '0' and clock() < hard)
+                      folder.rmdir()
+                  except Exception:
+                      removed = False
+              clean = (child is None and removed and counters and not invalid and tearing_down and witnessed
+                       and not base.exists() and signature() == original and not cancel and clock() < hard)
+
+          complete = False
+          try:
+              for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):
+                  signal.signal(sig,stop)
+              require(sys.argv[2] == 'true')
+              require(os.getuid() == 0 and os.uname().machine == 'x86_64' and sys.version_info[:2] == (3,12))
+              require(len(sha) == 40 and all(ch in '0123456789abcdef' for ch in sha))
+              resource.setrlimit(resource.RLIMIT_CORE,(1,1))
+              require(lib.prctl(4,0,0,0,0) == 0)
+              os.umask(0o022)
+              stage = 'worker_clock'
+              start = worker()
+              end,hard = start+1200,start+1790
+              stage = 'mount_baseline'
+              original = signature()
+              require(top.is_dir() and not top.is_symlink() and not below())
+              stage = 'cgroup'
+              groups()
+              receiver,sender = socket.socketpair(type=socket.SOCK_SEQPACKET)
+              receiver.setblocking(False)
+              stage = work = 'namespace'
+              child = os.fork()
+              if not child:
+                  try:
+                      receiver.close()
+                      supervisor()
+                  except BaseException:
+                      os._exit(1)
+              sender.close()
+              reason = 'role_failure'
+              while True:
+                  drain()
+                  if cancel or clock() >= end:
+                      reason = 'cancel' if cancel else 'deadline'
+                      break
+                  reason = 'resource'
+                  sample()
+                  reason = 'role_failure'
+                  if collect():
+                      if ok:
+                          reason = 'complete' if clock() < end else 'deadline'
+                      break
+                  time.sleep(.2)
+          except BaseException:
+              ok = False
+          try:
+              cleanup()
+          except BaseException:
+              clean = False
+          passed = ok and clean and armed and not barrier[0] and not cancel and reason == 'complete' and samples > 1 and disk[3] > 1
+          print('sampled_build_state_other_bytes=%d,%d,%d storage_samples=%d' % tuple(disk),flush=True)
+          print('build_memory_peak_bytes=%d' % peaks[2],flush=True)
+          if passed:
+              print('integration=%s adapter_sha256=%s' % (sha,pin),flush=True)
+              print('T04 target=3a87055c0352e8416941460a352b0ab4ffefa356 tree=a829f4b32ee13efe978038628dfa9ef401470a69 source_sha256=78fdad4f4185a503bbfde5853305fdebc3c9d93c8beb274bec9500b848561d39',flush=True)
+              print('startup=5aedab63c6ed77fd9336208fd944036731a52a69 program=42df747119dac0ef7d2d13039cbac4676ad84aff fixture=24b036d9174f1ace5534a836aa6c29864234a401 build=PASS worker_inputs=PASS loopback=PASS',flush=True)
+              print('TRX total=6 executed=6 passed=6 failed=0 skipped=0 class=AIQuantTradingResearch.Infrastructure.Tests.ResearchTransformedPairStartupTests methods=StandaloneAuthenticatedReadsTrackControllerAcrossAtomicActivation,HeadAdvanceBetweenReadChecksSuppressesOldResponse,InterruptedStagingRecoversOnlyTheIndependentlyCurrentRevision,InvalidDocumentsAndSelfConsistentSubstitutionNeverStartServing,AuthorityLossContradictionAndSyntheticTimeBoundariesWithdrawBothSymbols,MixedAndMalformedOptionsRejectBeforeOtherWorkerModes',flush=True)
+          print('native=%s phase=%s observation=%s reason=%s cleanup=%s samples=%d parent_peak_bytes=%d elapsed_ms=%d platform=NOT_VERIFIED PUBLIC_RUNTIME_VERIFIED=False' %
+                ('PASS' if passed else 'FAIL',work,stage,reason,'verified' if clean and not cancel else 'UNKNOWN',
+                 samples,peak,int((clock()-start)*1000)),flush=True)
+          os._exit(0 if passed else 1)
+          " "{0}"
