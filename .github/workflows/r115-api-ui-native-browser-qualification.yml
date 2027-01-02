@@ -64,7 +64,7 @@ jobs:
           phases = ('source sdk cpython nuget browser_inputs wheels versions pip unpack restore publish endpoint export '
                     'credentials sandbox primary chart https stop start revised expired '
                     'render timer shutdown').split()
-          pin = 'faa55af50f5b0d84c59cdc33a15f7f96e2774919b592cd2ca1a307cd0d7e0482'
+          pin = '1fdac6d34fa8a162cf9a12d1c2f3df3392a448d6e2706960397353345b1bc37c'
           sha = sys.argv[1]
 
           def require(test):
@@ -162,7 +162,11 @@ jobs:
                    'renderer_page renderer_scan ready_send ready_receive navigation chrome_close results done').split()
           rows = 'pid_no net_no bpf_no pid_parse net_parse bpf_parse'.split()
           checks = ('proc_status renderer_uid renderer_filter renderer_nspid renderer_namespace '
-                    'renderer_ancestry renderer_cmd renderer_flags renderer_identity renderer_count').split()
+                    'renderer_ancestry renderer_cmd renderer_flags renderer_identity renderer_count '
+                    'rf1u_stat rf1u_bounds rf1a_len rf1a_prefix rf1a_token rf1a_switch rf1a_forbid '
+                    'rf1j_cap rf1j_prefix rf1j_token rf1j_switch rf1j_forbid '
+                    'rf2u_stat rf2u_bounds rf2a_len rf2a_prefix rf2a_token rf2a_switch rf2a_forbid '
+                    'rf2j_cap rf2j_prefix rf2j_token rf2j_switch rf2j_forbid').split()
           causes = 'denied missing timeout closed os_error malformed import_error mismatch unknown setup_error'.split()
           trace_rx = None
           trace_index = 0
