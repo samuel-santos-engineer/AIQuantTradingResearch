@@ -1002,20 +1002,32 @@ class Discovery:
         return ids
 
 
-def renderer_args(raw, stat):
+def renderer_args(raw, stat, scan):
+    global detail
+    rf = 'rf1' if scan == 1 else 'rf2'
+    detail = rf+'u_stat'
     a,b,c,d = map(int,stat[45:49])
+    detail = rf+'u_bounds'
     assert 0<a<b==c<d and raw.endswith(b'\0')
     args = raw[:-1].split(b'\0')
     if len(args)==1:
         # Chromium snprintf capacity and Linux proctitle page limit.
+        form = rf+'j_'
+        detail = form+'cap'
         assert len(raw)<min(d-a-1,4096)
         args = args[0].split(b' ')
     else:
+        form = rf+'a_'
+        detail = form+'len'
         assert len(raw)==b-a
+    detail = form+'prefix'
     assert args[:2]==[CHROME,b'--type=renderer']
+    detail = form+'token'
     assert all(x and re.fullmatch(rb'[!-~]+',x) for x in args)
     for arg in args[2:]:
+        detail = form+'switch'
         assert arg.startswith(b'--')
+        detail = form+'forbid'
         assert not arg.startswith((b'--type', b'--no-sandbox', b'--disable-seccomp-filter-sandbox',
                                    b'--disable-namespace-sandbox', b'--allow-sandbox-debugging'))
 
@@ -1031,7 +1043,7 @@ def prove(discovery,control,stack):
     poll = select.poll()
     pins = {}
 
-    def inspect(pid):
+    def inspect(pid, scan):
         global detail
         detail = 'renderer_identity'
         if pid not in pins:
@@ -1050,7 +1062,7 @@ def prove(discovery,control,stack):
         raw = (path/'cmdline').read_bytes()
         if pid in ids:
             detail = 'renderer_flags'
-            renderer_args(raw,stat)
+            renderer_args(raw,stat,scan)
         detail = 'proc_status'
         fields = {}
         for line in (path/'status').read_text().splitlines():
@@ -1072,7 +1084,7 @@ def prove(discovery,control,stack):
         spaces = tuple((path/'ns'/n).stat().st_ino for n in ('pid','net'))
         return int(stat[1]),int(count),ns,spaces,stat[19],stat[45:49],raw
 
-    def snapshot():
+    def snapshot(scan):
         global detail
         detail = 'renderer_cmd'
         found = {}
@@ -1083,11 +1095,11 @@ def prove(discovery,control,stack):
                     found[int(path.name)] = cmd
         detail = 'renderer_count'
         assert found.keys()==ids
-        seen = {launcher:inspect(launcher)}
+        seen = {launcher:inspect(launcher,scan)}
         _,base,ns,spaces,*_ = seen[launcher]
         assert ns==[str(launcher)]
         for pid in ids:
-            seen[pid] = inspect(pid)
+            seen[pid] = inspect(pid,scan)
             assert seen[pid][-1]==found[pid]
             parent,count,ns,child,*_ = seen[pid]
             detail = 'renderer_filter'
@@ -1102,7 +1114,7 @@ def prove(discovery,control,stack):
                     break
                 assert parent>1
                 assert parent not in ids
-                current = inspect(parent)
+                current = inspect(parent,scan)
                 assert seen.get(parent,current)==current
                 seen[parent] = current
                 parent = seen[parent][0]
@@ -1112,10 +1124,10 @@ def prove(discovery,control,stack):
     detail = 'renderer_count'
     # Keep every process pinned across both reads and the second CDP census.
     ids = discovery.census(control)
-    before = snapshot()
+    before = snapshot(1)
     detail = 'renderer_count'
     assert discovery.census(control)==ids
-    after = snapshot()
+    after = snapshot(2)
     detail = 'renderer_identity'
     discovery.owner()
     assert before==after and not poll.poll(0)
