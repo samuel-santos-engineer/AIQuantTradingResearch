@@ -1,9 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using AIQuantTradingResearch.Application.MarketData;
 using AIQuantTradingResearch.Infrastructure.Persistence.Sqlite;
 using Microsoft.AspNetCore.Builder;
@@ -41,30 +39,42 @@ public static class ResearchSnapshotEndpoint
     public static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null) =>
         Create(source, apiKey, certificate, port, listenAddress, transport, StorageQualification.NotObserved);
 
+    public static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate,
+        int port, IPAddress? listenAddress, ResearchSnapshotTransport? transport, string? previousApiKey,
+        DateTimeOffset? previousValidUntilUtc, TimeProvider? timeProvider = null) =>
+        CreateHandler(source is null ? null : source.Read,
+            new ResearchSnapshotKeyVerifier(apiKey, previousApiKey, previousValidUntilUtc, timeProvider),
+            certificate, port, listenAddress, transport, StorageQualification.NotObserved, null, null);
+
     public static WebApplication CreateTransformed(ResearchTransformedPairSnapshotSource source, string apiKey,
-        X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null)
+        X509Certificate2? certificate, int port = 0, IPAddress? listenAddress = null, ResearchSnapshotTransport? transport = null) =>
+        CreateTransformed(source, apiKey, certificate, port, listenAddress, transport, null, null);
+
+    public static WebApplication CreateTransformed(ResearchTransformedPairSnapshotSource source, string apiKey,
+        X509Certificate2? certificate, int port, IPAddress? listenAddress, ResearchSnapshotTransport? transport,
+        string? previousApiKey, DateTimeOffset? previousValidUntilUtc, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return CreateHandler(source.Read, apiKey, certificate, port, listenAddress, transport,
-            StorageQualification.NotObserved, null, null);
+        return CreateHandler(source.Read,
+            new ResearchSnapshotKeyVerifier(apiKey, previousApiKey, previousValidUntilUtc, timeProvider),
+            certificate, port, listenAddress, transport, StorageQualification.NotObserved, null, null);
     }
 
     private static WebApplication Create(ResearchSnapshotSource? source, string apiKey, X509Certificate2? certificate,
         int port, IPAddress? listenAddress, ResearchSnapshotTransport? transport, StorageQualification storageQualification,
         string? storageRejectionReason = null, ResearchStorageBoundary.PropagationObservation? propagation = null) =>
-        CreateHandler(source is null ? null : source.Read, apiKey, certificate, port, listenAddress, transport,
-            storageQualification, storageRejectionReason, propagation);
+        CreateHandler(source is null ? null : source.Read, new ResearchSnapshotKeyVerifier(apiKey),
+            certificate, port, listenAddress, transport, storageQualification, storageRejectionReason, propagation);
 
     private static WebApplication CreateHandler(Func<ResearchSnapshotRequest, CancellationToken, byte[]>? read,
-        string apiKey, X509Certificate2? certificate, int port, IPAddress? listenAddress,
+        ResearchSnapshotKeyVerifier verifier, X509Certificate2? certificate, int port, IPAddress? listenAddress,
         ResearchSnapshotTransport? transport, StorageQualification storageQualification,
         string? storageRejectionReason, ResearchStorageBoundary.PropagationObservation? propagation)
     {
         var platformHttp = transport?.PlatformHttp == true;
         if (platformHttp && !IPAddress.Any.Equals(listenAddress)) throw new ArgumentException("Research configuration unavailable.");
-        if (string.IsNullOrWhiteSpace(apiKey) || apiKey.Length is < 16 or > 256 || apiKey.Any(c => c is < '!' or > '~') || (!platformHttp && certificate?.HasPrivateKey != true) || (platformHttp && certificate is not null))
+        if ((!platformHttp && certificate?.HasPrivateKey != true) || (platformHttp && certificate is not null))
             throw new ArgumentException("Research configuration unavailable.");
-        var expected = SHA256.HashData(Encoding.ASCII.GetBytes(apiKey));
         var builder = WebApplication.CreateSlimBuilder(); builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options =>
         {
@@ -83,8 +93,7 @@ public static class ResearchSnapshotEndpoint
             var request = context.Request;
             if (request.Path == "/health" && request.Method == "GET") { context.Response.StatusCode = 200; await context.Response.WriteAsync("Alive", deadline.Token); return; }
             var key = request.Headers["X-API-Key"];
-            if (key.Count != 1 || key[0] is not { Length: >= 16 and <= 256 } value || value.Any(c => c is < '!' or > '~') ||
-                !CryptographicOperations.FixedTimeEquals(expected, SHA256.HashData(Encoding.ASCII.GetBytes(value))))
+            if (key.Count != 1 || !verifier.Accepts(key[0]))
             { await Error(context, 401, "UNAUTHORIZED", deadline.Token); return; }
             if (request.Path != "/v1/research/snapshot") { await Error(context, 404, "NOT_FOUND", deadline.Token); return; }
             if (request.Method != "POST") { await Error(context, 405, "METHOD_NOT_ALLOWED", deadline.Token); return; }
